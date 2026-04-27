@@ -1,0 +1,3058 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Math Quest: Battle of Numbers</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{
+  width:100%;
+  height:100%;
+  overflow:hidden;
+  background:#0a0a1a;
+  font-family:'Courier New',monospace;
+  touch-action:none;
+  user-select:none;
+  -webkit-user-select:none;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+}
+#gameCanvas{
+  display:block;
+  max-width:100vw;
+  max-height:100vh;
+  image-rendering:pixelated;
+  image-rendering:crisp-edges;
+  box-shadow:0 0 20px rgba(0,0,0,0.5);
+}
+/* Hidden input for mobile keyboard support on identification questions */
+.input-overlay {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  opacity: 0;
+  pointer-events: none;
+}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas" role="img" aria-label="Math Quest Battle of Numbers game canvas"></canvas>
+<!-- Hidden input for mobile text entry in identification mode -->
+<input type="text" id="hiddenInput" class="input-overlay" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<script>
+// ============================================================
+// MATH QUEST: BATTLE OF NUMBERS 
+// Complete Educational RPG Math Game
+// Enhanced with: Multiple Choice, Identification, True/False Questions
+// ============================================================
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const hiddenInput = document.getElementById('hiddenInput'); // Hidden input for mobile text entry
+
+// ---- CONSTANTS ----
+const FPS = 60;
+const FRAME_TIME = 1000 / FPS;
+let W = 800, H = 600;
+let scale = 1;
+let frameCount = 0;
+let lastTime = 0;
+let deltaTime = 0;
+
+// ---- THEME SYSTEM ----
+const THEMES = {
+  dark: {
+    name:'Dark Quest', bg:'#0a0a1a', panel:'#151530', panelBorder:'#2a2a5a',
+    text:'#e8e8ff', textDim:'#8888aa', accent:'#4488ff', accentDark:'#2244aa',
+    button:'#1a1a3a', buttonHover:'#2a2a5a', buttonText:'#ccccff',
+    success:'#44ff44', error:'#ff4444', warning:'#ffaa00',
+    hpBar:'#44cc44', hpBarBg:'#222244', xpBar:'#4488ff',
+    timerBar:'#ffaa00', timerBarLow:'#ff4444', inputBg:'#0a0a2a' // Added for ID question input field
+  },
+  light: {
+    name:'Light', bg:'#e8e8f0', panel:'#ffffff', panelBorder:'#aaaacc',
+    text:'#1a1a2e', textDim:'#6666aa', accent:'#3366cc', accentDark:'#2244aa',
+    button:'#ddddf0', buttonHover:'#ccccff', buttonText:'#222244',
+    success:'#22aa22', error:'#cc2222', warning:'#cc8800',
+    hpBar:'#22aa22', hpBarBg:'#ccccdd', xpBar:'#3366cc',
+    timerBar:'#cc8800', timerBarLow:'#cc2222', inputBg:'#f0f0f5'
+  },
+  forest: {
+    name:'Forest', bg:'#0a1a0a', panel:'#102010', panelBorder:'#2a5a2a',
+    text:'#c8f0c8', textDim:'#668866', accent:'#44cc44', accentDark:'#228822',
+    button:'#1a2a1a', buttonHover:'#2a4a2a', buttonText:'#aaddaa',
+    success:'#88ff88', error:'#ff6644', warning:'#ffcc44',
+    hpBar:'#44cc44', hpBarBg:'#1a2a1a', xpBar:'#88cc44',
+    timerBar:'#ffcc44', timerBarLow:'#ff6644', inputBg:'#0a1a0a'
+  }
+};
+
+let currentTheme = 'dark';
+function T() { return THEMES[currentTheme]; }
+
+// ---- AUDIO ENGINE ----
+class AudioEngine {
+  constructor() { this.ctx = null; this.enabled = true; this.volume = 0.3; }
+  init() {
+    try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+    catch(e) { this.enabled = false; }
+  }
+  play(type) {
+    if (!this.enabled || !this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    const t = this.ctx.currentTime;
+    const g = this.ctx.createGain();
+    g.connect(this.ctx.destination);
+    g.gain.setValueAtTime(this.volume * 0.3, t);
+    const makeOsc = (freq, waveform, dur) => {
+      const o = this.ctx.createOscillator();
+      o.connect(g); o.type = waveform;
+      o.frequency.setValueAtTime(freq, t);
+      o.start(t); o.stop(t + dur);
+      return o;
+    };
+    switch(type) {
+      case 'correct': {
+        const o = makeOsc(523,'square',0.3);
+        o.frequency.setValueAtTime(659,t+0.08);
+        o.frequency.setValueAtTime(784,t+0.16);
+        g.gain.linearRampToValueAtTime(0,t+0.3);
+        break;
+      }
+      case 'wrong': {
+        const o = makeOsc(200,'sawtooth',0.35);
+        o.frequency.linearRampToValueAtTime(80,t+0.3);
+        g.gain.linearRampToValueAtTime(0,t+0.35);
+        break;
+      }
+      case 'hit': {
+        const o = makeOsc(150,'square',0.15);
+        o.frequency.linearRampToValueAtTime(50,t+0.15);
+        g.gain.linearRampToValueAtTime(0,t+0.15);
+        break;
+      }
+      case 'playerHit': {
+        const o = makeOsc(300,'sawtooth',0.25);
+        o.frequency.linearRampToValueAtTime(100,t+0.2);
+        g.gain.linearRampToValueAtTime(0,t+0.25);
+        break;
+      }
+      case 'levelup': {
+        const o = makeOsc(523,'square',0.6);
+        [523,659,784,1047].forEach((f,i)=>o.frequency.setValueAtTime(f,t+i*0.12));
+        g.gain.linearRampToValueAtTime(0,t+0.6);
+        break;
+      }
+      case 'gameover': {
+        const o = makeOsc(400,'sawtooth',0.9);
+        [400,350,300,200].forEach((f,i)=>o.frequency.setValueAtTime(f,t+i*0.2));
+        g.gain.linearRampToValueAtTime(0,t+0.9);
+        break;
+      }
+      case 'select': {
+        const o = makeOsc(440,'square',0.08);
+        g.gain.linearRampToValueAtTime(0,t+0.08);
+        break;
+      }
+      case 'heal': {
+        const o = makeOsc(600,'sine',0.5);
+        [600,800,1000,1200].forEach((f,i)=>o.frequency.setValueAtTime(f,t+i*0.1));
+        g.gain.linearRampToValueAtTime(0,t+0.5);
+        break;
+      }
+      case 'boss': {
+        const o = makeOsc(80,'sawtooth',0.7);
+        o.frequency.linearRampToValueAtTime(120,t+0.3);
+        o.frequency.linearRampToValueAtTime(60,t+0.6);
+        g.gain.linearRampToValueAtTime(0,t+0.7);
+        break;
+      }
+      case 'coin': {
+        const o = makeOsc(1200,'square',0.1);
+        o.frequency.setValueAtTime(1600,t+0.05);
+        g.gain.linearRampToValueAtTime(0,t+0.1);
+        break;
+      }
+      case 'powerup': {
+        const o = makeOsc(400,'sine',0.4);
+        [400,600,800,1000,1200].forEach((f,i)=>o.frequency.setValueAtTime(f,t+i*0.07));
+        g.gain.linearRampToValueAtTime(0,t+0.4);
+        break;
+      }
+      case 'tick': {
+        const o = makeOsc(800,'square',0.03);
+        g.gain.setValueAtTime(this.volume*0.1,t);
+        g.gain.linearRampToValueAtTime(0,t+0.03);
+        break;
+      }
+      // New: Sound for submitting identification answers
+      case 'submit': {
+        const o = makeOsc(700,'square',0.12);
+        o.frequency.setValueAtTime(900,t+0.06);
+        g.gain.linearRampToValueAtTime(0,t+0.12);
+        break;
+      }
+    }
+  }
+}
+const audio = new AudioEngine();
+
+// ---- SAVE SYSTEM ----
+class SaveSystem {
+  constructor() { this.key = 'mathquest_v2'; }
+  save(data) {
+    try { localStorage.setItem(this.key, JSON.stringify(data)); } catch(e) {}
+  }
+  load() {
+    try { const d = localStorage.getItem(this.key); return d ? JSON.parse(d) : null; }
+    catch(e) { return null; }
+  }
+  getHighScores() {
+    try { const d = localStorage.getItem('mq_scores_v2'); return d ? JSON.parse(d) : {adventure:[],timeAttack:[],endless:[]}; }
+    catch(e) { return {adventure:[],timeAttack:[],endless:[]}; }
+  }
+  addHighScore(mode, name, score, level, time, difficulty) {
+    const scores = this.getHighScores();
+    if (!scores[mode]) scores[mode] = [];
+    scores[mode].push({name,score,level,time,difficulty,date:Date.now()});
+    scores[mode].sort((a,b)=>b.score-a.score);
+    scores[mode] = scores[mode].slice(0,10);
+    try { localStorage.setItem('mq_scores_v2', JSON.stringify(scores)); } catch(e) {}
+  }
+  getStats() {
+    const defaultTopics = {add:{c:0,w:0},sub:{c:0,w:0},mul:{c:0,w:0},div:{c:0,w:0},frac:{c:0,w:0},dec:{c:0,w:0},alg:{c:0,w:0}};
+    try {
+      const d = localStorage.getItem('mq_stats_v2');
+      if(!d) return {totalCorrect:0,totalWrong:0,topics:defaultTopics};
+      const stats = JSON.parse(d);
+      stats.topics = Object.assign({}, defaultTopics, stats.topics || {});
+      return stats;
+    } catch(e) {
+      return {totalCorrect:0,totalWrong:0,topics:defaultTopics};
+    }
+  }
+  saveStats(stats) {
+    try { localStorage.setItem('mq_stats_v2', JSON.stringify(stats)); } catch(e) {}
+  }
+  exportStats() {
+    const stats = this.getStats();
+    const data = JSON.stringify(stats, null, 2);
+    const blob = new Blob([data], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'mathquest_progress.json'; a.click();
+    URL.revokeObjectURL(url);
+  }
+}
+const saveSys = new SaveSystem();
+
+// ---- PARTICLE SYSTEM ----
+class Particle {
+  constructor(x,y,vx,vy,color,life,size,type='circle') {
+    this.x=x;this.y=y;this.vx=vx;this.vy=vy;this.color=color;
+    this.life=life;this.maxLife=life;this.size=size;this.type=type;
+    this.gravity=0;this.rotation=0;this.rotSpeed=(Math.random()-0.5)*0.2;
+  }
+  update() { this.x+=this.vx;this.y+=this.vy;this.vy+=this.gravity;this.life--;this.rotation+=this.rotSpeed; }
+  draw(c) {
+    const a=Math.max(0,this.life/this.maxLife);
+    c.globalAlpha=a;c.fillStyle=this.color;
+    if(this.type==='circle'){c.beginPath();c.arc(this.x,this.y,this.size*a,0,Math.PI*2);c.fill();}
+    else if(this.type==='square'){c.save();c.translate(this.x,this.y);c.rotate(this.rotation);const s=this.size*a;c.fillRect(-s,-s,s*2,s*2);c.restore();}
+    else if(this.type==='star'){c.save();c.translate(this.x,this.y);c.rotate(this.rotation);const s=this.size*a;drawStarShape(c,0,0,s,5);c.restore();}
+    c.globalAlpha=1;
+  }
+  get dead(){return this.life<=0;}
+}
+function drawStarShape(c,cx,cy,r,pts){
+  c.beginPath();
+  for(let i=0;i<pts*2;i++){const a=(i*Math.PI)/pts-Math.PI/2;const rad=i%2===0?r:r*0.4;if(i===0)c.moveTo(cx+Math.cos(a)*rad,cy+Math.sin(a)*rad);else c.lineTo(cx+Math.cos(a)*rad,cy+Math.sin(a)*rad);}
+  c.closePath();c.fill();
+}
+
+class ParticleSystem {
+  constructor(){this.particles=[];}
+  emit(x,y,count,cfg){
+    for(let i=0;i<count;i++){
+      const angle=cfg.angleMin!==undefined?cfg.angleMin+Math.random()*(cfg.angleMax-cfg.angleMin):Math.random()*Math.PI*2;
+      const speed=cfg.speedMin+Math.random()*(cfg.speedMax-cfg.speedMin);
+      const p=new Particle(x+(Math.random()-0.5)*(cfg.spread||0),y+(Math.random()-0.5)*(cfg.spread||0),Math.cos(angle)*speed,Math.sin(angle)*speed,cfg.colors[Math.floor(Math.random()*cfg.colors.length)],cfg.lifeMin+Math.random()*(cfg.lifeMax-cfg.lifeMin),cfg.sizeMin+Math.random()*(cfg.sizeMax-cfg.sizeMin),cfg.type||'circle');
+      p.gravity=cfg.gravity||0;this.particles.push(p);
+    }
+  }
+  update(){this.particles.forEach(p=>p.update());this.particles=this.particles.filter(p=>!p.dead);}
+  draw(c){this.particles.forEach(p=>p.draw(c));}
+  clear(){this.particles=[];}
+}
+const particles = new ParticleSystem();
+
+// ---- DRAWING HELPERS ----
+function shadeColor(color, pct) {
+  const n=parseInt(color.replace('#',''),16);const a=Math.round(2.55*pct);
+  const R=Math.max(0,Math.min(255,(n>>16)+a));const G=Math.max(0,Math.min(255,((n>>8)&0xFF)+a));const B=Math.max(0,Math.min(255,(n&0xFF)+a));
+  return `#${(0x1000000+R*0x10000+G*0x100+B).toString(16).slice(1)}`;
+}
+
+function drawPixelRect(x,y,w,h,color){ctx.fillStyle=color;ctx.fillRect(Math.floor(x),Math.floor(y),w,h);}
+
+function drawPixelChar(x,y,size,colors,flipX,weaponAnim) {
+  const s=size;const wa=weaponAnim||0;
+  // Head
+  drawPixelRect(x+2*s,y,4*s,4*s,colors.skin);
+  // Eyes
+  drawPixelRect(x+(flipX?4:3)*s,y+s,s,s,colors.eye);
+  drawPixelRect(x+(flipX?3:5)*s,y+s,s,s,colors.eye);
+  // Hair
+  drawPixelRect(x+2*s,y,4*s,s,colors.hair);
+  drawPixelRect(x+(flipX?5:1)*s,y+s,s,s,colors.hair);
+  drawPixelRect(x+(flipX?5:2)*s,y+2*s,s,s,colors.hair);
+  // Body
+  drawPixelRect(x+2*s,y+4*s,4*s,4*s,colors.shirt);
+  // Arms
+  const armOffset = Math.sin(wa)*s*0.5;
+  drawPixelRect(x+s,y+4*s+armOffset,s,3*s,colors.skin);
+  drawPixelRect(x+6*s,y+4*s-armOffset,s,3*s,colors.skin);
+  // Legs
+  drawPixelRect(x+2*s,y+8*s,2*s,3*s,colors.pants);
+  drawPixelRect(x+4*s,y+8*s,2*s,3*s,colors.pants);
+  // Feet
+  drawPixelRect(x+s,y+11*s,2*s,s,colors.boots);
+  drawPixelRect(x+5*s,y+11*s,2*s,s,colors.boots);
+  // Weapon
+  if(colors.weapon){
+    const wx=flipX?0:7;
+    drawPixelRect(x+wx*s,y+2*s,s,4*s+armOffset,colors.weapon);
+    drawPixelRect(x+wx*s,y+s,s,s,'#fff');
+  }
+}
+
+// ---- MONSTER DRAWING ----
+function drawSlime(x,y,size,color,fr) {
+  const s=size;const sq=Math.sin(fr*0.05)*s*0.3;
+  ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y+sq/2,s*2,s*1.5-sq/2,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=shadeColor(color,-30);ctx.beginPath();ctx.ellipse(x,y+s*0.5+sq/2,s*2,s*0.8-sq/4,0,0,Math.PI);ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x-s*0.6,y-s*0.2+sq/2,s*0.35,0,Math.PI*2);ctx.arc(x+s*0.6,y-s*0.2+sq/2,s*0.35,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#222';ctx.beginPath();ctx.arc(x-s*0.5,y-s*0.15+sq/2,s*0.18,0,Math.PI*2);ctx.arc(x+s*0.7,y-s*0.15+sq/2,s*0.18,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='#222';ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y+s*0.3+sq/2,s*0.3,0.1,Math.PI-0.1);ctx.stroke();
+}
+
+function drawSkeleton(x,y,size,color,fr) {
+  const s=size;const w=Math.sin(fr*0.08)*3;
+  ctx.save();ctx.translate(x,y);
+  
+  // Skull
+  ctx.fillStyle='#e8e8d0';ctx.beginPath();ctx.arc(0,-s*2.2+w,s*1.3,0,Math.PI*2);ctx.fill();
+  // Jaw
+  ctx.fillStyle='#d8d8c0';ctx.fillRect(-s*1,-s*1.5+w,s*2,s*0.5);
+  // Eye sockets
+  ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-s*0.5,-s*2.3+w,s*0.4,0,Math.PI*2);ctx.arc(s*0.5,-s*2.3+w,s*0.4,0,Math.PI*2);ctx.fill();
+  // Teeth
+  ctx.fillStyle='#999';for(let i=0;i<5;i++)ctx.fillRect(-s*0.8+i*s*0.35,-s*1.5+w,s*0.25,s*0.2);
+  // Ribcage
+  ctx.strokeStyle='#d8d8c0';ctx.lineWidth=3;
+  for(let i=0;i<4;i++){ctx.beginPath();ctx.arc(0,-s*0.8+i*s*0.4+w*0.5,s*1.2,0,Math.PI);ctx.stroke();}
+  // Spine
+  ctx.fillStyle='#e8e8d0';for(let i=0;i<4;i++)ctx.fillRect(-s*0.15,-s*0.8+i*s*0.4+w*0.5,s*0.3,s*0.15);
+  // Arms
+  ctx.fillStyle='#e8e8d0';ctx.fillRect(-s*1.8,-s*0.6+w*0.5,s*0.4,s*1.8);ctx.fillRect(s*1.4,-s*0.6+w*0.5,s*0.4,s*1.8);
+  // Legs
+  ctx.fillRect(-s*0.8,s*1+w*0.5,s*0.4,s*1.5);ctx.fillRect(s*0.4,s*1+w*0.5,s*0.4,s*1.5);
+  
+  ctx.restore();
+}
+
+function drawDragon(x,y,size,color,fr) {
+  const s=size;const bobbing=Math.sin(fr*0.05)*s*0.4;const wingFlap=Math.sin(fr*0.1)*0.4;
+  ctx.save();ctx.translate(x,y+bobbing);
+  
+  // Body - large green ellipse
+  ctx.fillStyle='#2d8d2d';ctx.beginPath();ctx.ellipse(0,s*0.3,s*2,s*1.3,0,0,Math.PI*2);ctx.fill();
+  
+  // Scales on back
+  ctx.fillStyle='#1a5a1a';for(let i=-3;i<=3;i++)ctx.beginPath(),ctx.arc(i*s*0.4,-s*0.5,s*0.25,0,Math.PI*2),ctx.fill();
+  
+  // Left wing
+  ctx.save();ctx.translate(-s*1.5,0);ctx.rotate(wingFlap);
+  ctx.fillStyle='#c41e3a';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-s*2,-s*1.2);ctx.lineTo(-s*1.5,s*0.5);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#8b0000';ctx.lineWidth=2;for(let i=0;i<3;i++){ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-s*2+i*s*0.4,-s*1.2+i*s*0.3);ctx.stroke();}
+  ctx.restore();
+  
+  // Right wing
+  ctx.save();ctx.translate(s*1.5,0);ctx.rotate(-wingFlap);
+  ctx.fillStyle='#c41e3a';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(s*2,-s*1.2);ctx.lineTo(s*1.5,s*0.5);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#8b0000';ctx.lineWidth=2;for(let i=0;i<3;i++){ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(s*2-i*s*0.4,-s*1.2+i*s*0.3);ctx.stroke();}
+  ctx.restore();
+  
+  // Tail
+  ctx.strokeStyle='#1a5a1a';ctx.lineWidth=s*0.5;ctx.beginPath();ctx.moveTo(s*1.8,s*0.8);
+  ctx.bezierCurveTo(s*2.5,s*1.5,s*2.8,s*0.5,s*2.2,-s*0.5);ctx.stroke();
+  
+  // Head
+  ctx.fillStyle='#2d8d2d';ctx.beginPath();ctx.arc(-s*1.5,-s*0.5,s*0.9,0,Math.PI*2);ctx.fill();
+  
+  // Horns
+  ctx.fillStyle='#8b6914';
+  ctx.beginPath();ctx.moveTo(-s*1.8,-s*1);ctx.lineTo(-s*2.2,-s*2);ctx.lineTo(-s*1.4,-s*1.2);ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.moveTo(-s*1.2,-s*1);ctx.lineTo(-s*0.8,-s*2);ctx.lineTo(-s*1.4,-s*1.2);ctx.closePath();ctx.fill();
+  
+  // Snout
+  ctx.fillStyle='#1a5a1a';ctx.beginPath();ctx.ellipse(-s*2.3,-s*0.5,s*0.6,s*0.5,0,0,Math.PI*2);ctx.fill();
+  
+  // Nostril
+  ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-s*2.6,-s*0.3,s*0.15,0,Math.PI*2);ctx.fill();
+  
+  // Eyes
+  ctx.fillStyle='#ffff00';ctx.beginPath();ctx.arc(-s*1.2,-s*0.9,s*0.3,0,Math.PI*2);ctx.arc(-s*1.8,-s*0.9,s*0.3,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-s*1.2,-s*0.9,s*0.15,0,Math.PI*2);ctx.arc(-s*1.8,-s*0.9,s*0.15,0,Math.PI*2);ctx.fill();
+  
+  // Mouth - open
+  ctx.strokeStyle='#000';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-s*1.8,-s*0.2);ctx.bezierCurveTo(-s*2,-s*0.1,-s*2.4,-s*0.2,-s*2.3,-s*0.5);ctx.stroke();
+  
+  ctx.restore();
+}
+
+function drawGolem(x,y,size,color,fr) {
+  const s=size;const r=Math.sin(fr*0.03)*2;
+  ctx.fillStyle='#777';ctx.beginPath();ctx.moveTo(x-s*2,y+s);ctx.lineTo(x-s*1.8,y-s);ctx.lineTo(x-s*0.5,y-s*1.5);ctx.lineTo(x+s*0.5,y-s*1.5);ctx.lineTo(x+s*1.8,y-s);ctx.lineTo(x+s*2,y+s);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='#555';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-s,y-s*0.5);ctx.lineTo(x-s*0.3,y+s*0.5);ctx.lineTo(x+s*0.2,y);ctx.stroke();
+  ctx.strokeStyle=`rgba(255,${100+Math.sin(fr*0.05)*50},0,0.6)`;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x-s*0.8,y-s*0.3);ctx.lineTo(x-s*0.2,y+s*0.6);ctx.stroke();
+  ctx.fillStyle=`rgb(255,${150+Math.sin(fr*0.08)*50},0)`;ctx.beginPath();ctx.arc(x-s*0.5,y-s+r,s*0.25,0,Math.PI*2);ctx.arc(x+s*0.5,y-s+r,s*0.25,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#666';ctx.fillRect(x-s*3,y-s*0.5+r,s*1.2,s*1.5);ctx.fillRect(x+s*1.8,y-s*0.5+r,s*1.2,s*1.5);
+  ctx.fillStyle='#888';ctx.beginPath();ctx.arc(x-s*3,y+s+r,s*0.7,0,Math.PI*2);ctx.arc(x+s*3,y+s+r,s*0.7,0,Math.PI*2);ctx.fill();
+}
+
+function drawWizard(x,y,size,color,fr) {
+  const s=size;const fl=Math.sin(fr*0.04)*s*0.5;const ty=y+fl;
+  ctx.fillStyle='#4400aa';ctx.beginPath();ctx.moveTo(x-s*0.3,ty-s*1.5);ctx.lineTo(x+s*0.3,ty-s*1.5);ctx.lineTo(x+s*1.5,ty+s*2);ctx.lineTo(x-s*1.5,ty+s*2);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#6600cc';ctx.beginPath();ctx.moveTo(x-s*0.2,ty-s);ctx.lineTo(x+s*0.2,ty-s);ctx.lineTo(x+s*0.8,ty+s*1.5);ctx.lineTo(x-s*0.8,ty+s*1.5);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#ffdd00';[[-0.3,0],[0.4,0.5],[-0.2,1]].forEach(([ox,oy])=>drawStarShape(ctx,x+ox*s,ty+oy*s,s*0.12,5));
+  ctx.fillStyle='#3300aa';ctx.beginPath();ctx.arc(x,ty-s*2,s*1,Math.PI,0);ctx.lineTo(x+s*0.8,ty-s*1.5);ctx.lineTo(x-s*0.8,ty-s*1.5);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#1a0044';ctx.beginPath();ctx.ellipse(x,ty-s*1.8,s*0.5,s*0.35,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#00ffff';ctx.beginPath();ctx.arc(x-s*0.2,ty-s*1.85,s*0.1,0,Math.PI*2);ctx.arc(x+s*0.2,ty-s*1.85,s*0.1,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#8B4513';ctx.fillRect(x+s*1.5,ty-s*3,s*0.2,s*5);
+  const og=Math.sin(fr*0.06)*0.3+0.7;ctx.fillStyle=`rgba(0,255,255,${og})`;ctx.beginPath();ctx.arc(x+s*1.6,ty-s*3,s*0.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x+s*1.5,ty-s*3.1,s*0.15,0,Math.PI*2);ctx.fill();
+}
+
+function drawMathKing(x,y,size,color,fr) {
+  const s=size;const bob=Math.sin(fr*0.03)*3;
+  // Crown
+  ctx.fillStyle='#ffcc00';ctx.beginPath();ctx.moveTo(x-s*1.2,y-s*3.5+bob);ctx.lineTo(x-s*1,y-s*4.5+bob);ctx.lineTo(x-s*0.5,y-s*3.5+bob);ctx.lineTo(x,y-s*5+bob);ctx.lineTo(x+s*0.5,y-s*3.5+bob);ctx.lineTo(x+s*1,y-s*4.5+bob);ctx.lineTo(x+s*1.2,y-s*3.5+bob);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#ff0000';[x-s*0.7,x,x+s*0.7].forEach(gx=>{ctx.beginPath();ctx.arc(gx,y-s*4+bob,s*0.2,0,Math.PI*2);ctx.fill();});
+  // Head
+  ctx.fillStyle='#dda0dd';ctx.beginPath();ctx.arc(x,y-s*2.5+bob,s*1.3,0,Math.PI*2);ctx.fill();
+  // Eyes
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(x-s*0.5,y-s*2.7+bob,s*0.35,0,Math.PI*2);ctx.arc(x+s*0.5,y-s*2.7+bob,s*0.35,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#880088';ctx.beginPath();ctx.arc(x-s*0.5,y-s*2.6+bob,s*0.18,0,Math.PI*2);ctx.arc(x+s*0.5,y-s*2.6+bob,s*0.18,0,Math.PI*2);ctx.fill();
+  // Evil grin
+  ctx.strokeStyle='#440044';ctx.lineWidth=3;ctx.beginPath();ctx.arc(x,y-s*2+bob,s*0.6,0.2,Math.PI-0.2);ctx.stroke();
+  // Robe
+  ctx.fillStyle='#660066';ctx.beginPath();ctx.moveTo(x-s*0.5,y-s*1.5+bob);ctx.lineTo(x+s*0.5,y-s*1.5+bob);ctx.lineTo(x+s*2,y+s*2.5);ctx.lineTo(x-s*2,y+s*2.5);ctx.closePath();ctx.fill();
+  // Number symbols on robe
+  ctx.fillStyle='#ffcc00';ctx.font=`bold ${s*0.8}px Courier New`;ctx.textAlign='center';
+  ['+','−','×','÷'].forEach((sym,i)=>{ctx.fillText(sym,x-s*1+i*s*0.7,y+s*0.5+bob+Math.sin(fr*0.05+i)*3);});
+  // Staff with equals sign
+  ctx.fillStyle='#8B4513';ctx.fillRect(x+s*2,y-s*3+bob,s*0.25,s*5.5);
+  ctx.fillStyle='#ffcc00';ctx.fillRect(x+s*1.8,y-s*3+bob,s*0.65,s*0.2);ctx.fillRect(x+s*1.8,y-s*2.5+bob,s*0.65,s*0.2);
+  // Floating numbers
+  ctx.fillStyle=`rgba(255,204,0,${0.5+Math.sin(fr*0.04)*0.3})`;
+  for(let i=0;i<6;i++){const a=fr*0.02+i*Math.PI/3;const px=x+Math.cos(a)*s*3;const py=y-s+Math.sin(a)*s*2;ctx.font=`bold ${s*0.5}px Courier New`;ctx.fillText(String(i+1),px,py);}
+}
+
+// ---- HERO SKINS ----
+const HEROES = [
+  { name:'Knight', desc:'High HP, steady fighter', colors:{skin:'#ffcc99',eye:'#3366cc',hair:'#884422',shirt:'#3366cc',pants:'#224488',boots:'#553311',weapon:'#cccccc'}, maxHp:120,atk:10,def:5,speed:1 },
+  { name:'Mage', desc:'High ATK, fragile', colors:{skin:'#ffddbb',eye:'#9933cc',hair:'#ffdd00',shirt:'#9933cc',pants:'#6622aa',boots:'#441188',weapon:'#00ccff'}, maxHp:80,atk:18,def:2,speed:1.2 },
+  { name:'Ranger', desc:'Balanced, quick strikes', colors:{skin:'#dd9966',eye:'#228833',hair:'#335522',shirt:'#228833',pants:'#556633',boots:'#443322',weapon:'#886633'}, maxHp:100,atk:14,def:3,speed:1.4 },
+  { name:'Paladin', desc:'Tanky healer', colors:{skin:'#ffe0c0',eye:'#ffcc00',hair:'#ccaa77',shirt:'#ffcc00',pants:'#aa8800',boots:'#665522',weapon:'#ffffff'}, maxHp:140,atk:8,def:8,speed:0.8 },
+  { name:'Ninja', desc:'Glass cannon', colors:{skin:'#cc9977',eye:'#ff0000',hair:'#111111',shirt:'#222222',pants:'#111111',boots:'#111111',weapon:'#ff4444'}, maxHp:70,atk:22,def:1,speed:1.6 },
+];
+
+// ---- ENEMY DEFINITIONS ----
+const ENEMY_TYPES = {
+  slime:{name:'Slime',draw:drawSlime,color:'#44cc44',hpBase:30,atkBase:5,xp:10},
+  redSlime:{name:'Fire Slime',draw:drawSlime,color:'#cc4444',hpBase:45,atkBase:8,xp:15},
+  blueSlime:{name:'Ice Slime',draw:drawSlime,color:'#4488cc',hpBase:40,atkBase:7,xp:13},
+  skeleton:{name:'Skeleton',draw:drawSkeleton,color:'#e8e8d0',hpBase:60,atkBase:10,xp:20},
+  golem:{name:'Golem',draw:drawGolem,color:'#777',hpBase:100,atkBase:12,xp:30},
+  wizard:{name:'Dark Wizard',draw:drawWizard,color:'#4400aa',hpBase:80,atkBase:15,xp:35},
+  dragon:{name:'Dragon',draw:drawDragon,color:'#228822',hpBase:200,atkBase:20,xp:100},
+  mathKing:{name:'Math King',draw:drawMathKing,color:'#660066',hpBase:350,atkBase:25,xp:200},
+};
+
+const AREAS = [
+  {name:'Green Meadow',enemies:['slime','redSlime'],boss:'blueSlime',bg:{sky:'#87ceeb',ground:'#4a8f3f',mountains:'#6aaa5f'},requiredLevel:1},
+  {name:'Skeleton Crypt',enemies:['skeleton','redSlime'],boss:'skeleton',bg:{sky:'#4a4a6a',ground:'#3a3a2a',mountains:'#5a5a4a'},requiredLevel:4},
+  {name:'Stone Ruins',enemies:['golem','skeleton'],boss:'golem',bg:{sky:'#8a7a6a',ground:'#6a6a5a',mountains:'#7a7a6a'},requiredLevel:7},
+  {name:'Dark Tower',enemies:['wizard','golem'],boss:'wizard',bg:{sky:'#2a1a3a',ground:'#1a1a2a',mountains:'#3a2a4a'},requiredLevel:10},
+  {name:'Dragon Peak',enemies:['dragon','wizard'],boss:'dragon',bg:{sky:'#ff6633',ground:'#4a3a2a',mountains:'#6a4a2a'},requiredLevel:14},
+  {name:'Number Throne',enemies:['mathKing','dragon'],boss:'mathKing',bg:{sky:'#330033',ground:'#220022',mountains:'#440044'},requiredLevel:18},
+];
+
+// ============================================================
+// MATH PROBLEM GENERATOR
+// Supports: Multiple Choice, Identification (text input), True/False
+// Difficulty levels: Easy (basic arithmetic), Medium (all operations), Hard (algebra only)
+// ============================================================
+class MathGenerator {
+  constructor() { 
+    this.seed = Date.now(); 
+    this.lastQuestionType = null; // Track last type to ensure variety in sequence
+  }
+  
+  random() { 
+    this.seed=(this.seed*16807+0)%2147483647;
+    return(this.seed-1)/2147483646; 
+  }
+  
+  randInt(min,max){
+    return Math.floor(this.random()*(max-min+1))+min;
+  }
+  
+  // Fisher-Yates shuffle for randomizing answer options
+  shuffle(arr) {
+    const result = [...arr];
+    for(let i = result.length - 1; i > 0; i--) {
+      const j = this.randInt(0, i);
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  }
+  
+  // Main generator - picks question type and delegates to specific generator
+  generate(difficulty, areaScaling, isBoss) {
+    this.seed = Date.now() + Math.random() * 100000;
+    const numberDifficulty = isBoss ? Math.min(areaScaling+1,3) : areaScaling;
+    
+    // Available question types for all difficulties
+    let availableTypes = ['multipleChoice', 'identification', 'trueFalse'];
+    
+    // Avoid repeating same question type twice in a row when possible
+    let chosenType;
+    if(this.lastQuestionType && availableTypes.length > 1) {
+      const filteredTypes = availableTypes.filter(t => t !== this.lastQuestionType);
+      chosenType = filteredTypes[this.randInt(0, filteredTypes.length - 1)];
+    } else {
+      chosenType = availableTypes[this.randInt(0, availableTypes.length - 1)];
+    }
+    this.lastQuestionType = chosenType;
+    
+    // Delegate to type-specific generator
+    switch(chosenType) {
+      case 'multipleChoice':
+        return this.generateMultipleChoice(difficulty, numberDifficulty);
+      case 'identification':
+        return this.generateIdentification(difficulty, numberDifficulty);
+      case 'trueFalse':
+        return this.generateTrueFalse(difficulty, numberDifficulty);
+      default:
+        return this.generateMultipleChoice(difficulty, numberDifficulty);
+    }
+  }
+
+  // ============ MULTIPLE CHOICE GENERATORS ============
+  
+  // Selects appropriate MC generator based on difficulty
+  generateMultipleChoice(difficulty, numDiff) {
+    let generators;
+    if(difficulty === 0) {
+      // EASY: Basic arithmetic with simple multiplication
+      generators = [
+        () => this.genAddMC(numDiff),
+        () => this.genSubMC(numDiff),
+        () => this.genComparisonMC(numDiff),
+        () => this.genSimpleMulMC(numDiff)
+      ];
+    } else if(difficulty === 1) {
+      // MEDIUM: All basic operations including order of operations
+      generators = [
+        () => this.genAddMC(numDiff),
+        () => this.genSubMC(numDiff),
+        () => this.genMulMC(numDiff),
+        () => this.genDivMC(numDiff),
+        () => this.genComparisonMC(numDiff),
+        () => this.genOrderOfOpsMC(numDiff)
+      ];
+    } else {
+      // HARD: Basic algebra only (solve for x, simplify, evaluate, properties)
+      generators = [
+        () => this.genSolveForXMC(),
+        () => this.genAlgebraSimplifyMC(),
+        () => this.genAlgebraEvaluateMC(),
+        () => this.genAlgebraPropertyMC()
+      ];
+    }
+    return generators[this.randInt(0, generators.length - 1)]();
+  }
+  
+  // Generate addition MC question: "What is a + b?"
+  genAddMC(numDiff) {
+    const maxNum = Math.floor(20 * (1 + numDiff * 0.5));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, maxNum);
+    const answer = a + b;
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} + ${b}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'add',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Generate subtraction MC question: "What is a - b?" (ensures positive result)
+  genSubMC(numDiff) {
+    const maxNum = Math.floor(20 * (1 + numDiff * 0.5));
+    let a = this.randInt(1, maxNum);
+    let b = this.randInt(1, maxNum);
+    if(a < b) [a, b] = [b, a]; // Ensure non-negative answer
+    const answer = a - b;
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} - ${b}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'sub',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Simple multiplication for easy difficulty (smaller numbers)
+  genSimpleMulMC(numDiff) {
+    const maxNum = Math.floor(10 * (1 + numDiff * 0.3));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, Math.min(maxNum, 5));
+    const answer = a * b;
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} × ${b}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'mul',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Standard multiplication for medium difficulty
+  genMulMC(numDiff) {
+    const maxNum = Math.floor(12 * (1 + numDiff * 0.3));
+    const a = this.randInt(2, maxNum);
+    const b = this.randInt(2, maxNum);
+    const answer = a * b;
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} × ${b}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'mul',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Division question that always produces an integer answer
+  genDivMC(numDiff) {
+    const maxNum = Math.floor(12 * (1 + numDiff * 0.3));
+    const b = this.randInt(2, maxNum);
+    const answer = this.randInt(1, maxNum);
+    const a = b * answer; // Ensures clean division
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} ÷ ${b}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'div',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Comparison question: "Compare: a __ b" with symbols <, >, =, ≠
+  genComparisonMC(numDiff) {
+    const maxNum = Math.floor(50 * (1 + numDiff * 0.5));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, maxNum);
+    let answer;
+    if(a > b) answer = '>';
+    else if(a < b) answer = '<';
+    else answer = '=';
+    const symbols = ['<', '>', '=', '≠'];
+    const shuffled = this.shuffle(symbols);
+    return {
+      question: `Compare: ${a} __ ${b}`,
+      options: shuffled,
+      correctIndex: shuffled.indexOf(answer),
+      answer: answer,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Order of operations: a + b × c (multiplication before addition)
+  genOrderOfOpsMC(numDiff) {
+    const a = this.randInt(2, 8);
+    const b = this.randInt(2, 5);
+    const c = this.randInt(1, 6);
+    const answer = a + b * c; // PEMDAS: multiply first
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `What is ${a} + ${b} × ${c}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Hard: Solve for x MC (algebra equations)
+  genSolveForXMC() {
+    const questions = [
+      {q:'What is x if 2x = 10?', opts:['3','5','6','8'], ans:'5'},
+      {q:'Solve: x + 3 = 7', opts:['2','3','4','10'], ans:'4'},
+      {q:'If 3x = 12, what is x?', opts:['2','3','4','5'], ans:'4'},
+      {q:'Solve: x - 5 = 2', opts:['3','5','7','10'], ans:'7'},
+      {q:'If x/2 = 6, what is x?', opts:['3','6','8','12'], ans:'12'},
+      {q:'Solve: 2x + 1 = 7', opts:['2','3','4','6'], ans:'3'}
+    ];
+    const q = questions[this.randInt(0, questions.length - 1)];
+    const idx = q.opts.indexOf(q.ans);
+    return {
+      question: q.q,
+      options: q.opts,
+      correctIndex: idx,
+      answer: q.ans,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Hard: Simplify algebraic expressions MC
+  genAlgebraSimplifyMC() {
+    const questions = [
+      {q:'Simplify: 2x + 3x', opts:['5x','6x','5x²','6'], ans:'5x'},
+      {q:'Simplify: 4y - y', opts:['3y','4y','3','5y'], ans:'3y'},
+      {q:'What is 4²?', opts:['8','12','16','24'], ans:'16'},
+      {q:'Simplify: 5a + 2a - a', opts:['6a','7a','5a','8a'], ans:'6a'}
+    ];
+    const q = questions[this.randInt(0, questions.length - 1)];
+    const idx = q.opts.indexOf(q.ans);
+    return {
+      question: q.q,
+      options: q.opts,
+      correctIndex: idx,
+      answer: q.ans,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Hard: Evaluate algebraic expressions MC (substitution)
+  genAlgebraEvaluateMC() {
+    const x = this.randInt(1, 5);
+    const coeff = this.randInt(2, 4);
+    const constant = this.randInt(1, 5);
+    const answer = coeff * x + constant;
+    const options = this.generateDistractors(answer, 4);
+    return {
+      question: `If x = ${x}, what is ${coeff}x + ${constant}?`,
+      options: options,
+      correctIndex: options.indexOf(answer),
+      answer: answer,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+  
+  // Hard: Algebraic properties MC (commutative, associative, distributive, identity)
+  genAlgebraPropertyMC() {
+    const questions = [
+      {q:'Which shows the commutative property?', opts:['a + b = b + a','a(b + c) = ab + ac','a + 0 = a','a × 1 = a'], ans:'a + b = b + a'},
+      {q:'What is the identity for addition?', opts:['0','1','-1','None'], ans:'0'},
+      {q:'Which is distributive?', opts:['a+b=b+a','(a+b)+c=a+(b+c)','a(b+c)=ab+ac','a+0=a'], ans:'a(b+c)=ab+ac'}
+    ];
+    const q = questions[this.randInt(0, questions.length - 1)];
+    const idx = q.opts.indexOf(q.ans);
+    return {
+      question: q.q,
+      options: q.opts,
+      correctIndex: idx,
+      answer: q.ans,
+      topic: 'alg',
+      type: 'multipleChoice'
+    };
+  }
+
+  // ============ IDENTIFICATION GENERATORS ============
+  // These require text/number input instead of selecting from options
+  
+  // Selects appropriate ID generator based on difficulty
+  generateIdentification(difficulty, numDiff) {
+    let generators;
+    if(difficulty === 0) {
+      // EASY: Simple arithmetic with patterns
+      generators = [
+        () => this.genAddID(numDiff),
+        () => this.genSubID(numDiff),
+        () => this.genPatternID(numDiff)
+      ];
+    } else if(difficulty === 1) {
+      // MEDIUM: Multiplication, division, number sequences
+      generators = [
+        () => this.genMulID(numDiff),
+        () => this.genDivID(numDiff),
+        () => this.genSequenceID(numDiff)
+      ];
+    } else {
+      // HARD: Algebra only (solve for x, evaluate, simplify)
+      generators = [
+        () => this.genSolveForXID(),
+        () => this.genAlgebraEvalID(),
+        () => this.genAlgebraSimplifyID()
+      ];
+    }
+    return generators[this.randInt(0, generators.length - 1)]();
+  }
+  
+  // ID: "What is a + b? (Type your answer)" - number input
+  genAddID(numDiff) {
+    const maxNum = Math.floor(20 * (1 + numDiff * 0.5));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, maxNum);
+    return {
+      question: `What is ${a} + ${b}? (Type your answer)`,
+      options: null, // No options = identification type
+      correctIndex: 0,
+      answer: String(a + b),
+      topic: 'add',
+      type: 'identification',
+      inputType: 'number'
+    };
+  }
+  
+  // ID: "What is a - b? (Type your answer)" - number input
+  genSubID(numDiff) {
+    const maxNum = Math.floor(20 * (1 + numDiff * 0.5));
+    let a = this.randInt(1, maxNum);
+    let b = this.randInt(1, maxNum);
+    if(a < b) [a, b] = [b, a];
+    return {
+      question: `What is ${a} - ${b}? (Type your answer)`,
+      options: null,
+      correctIndex: 0,
+      answer: String(a - b),
+      topic: 'sub',
+      type: 'identification',
+      inputType: 'number'
+    };
+  }
+  
+  // ID: "Complete the pattern: 2, 4, 6, __" - number input
+  genPatternID(numDiff) {
+    const base = this.randInt(1, 5);
+    const step = this.randInt(2, 5);
+    const sequence = [base, base + step, base + step * 2];
+    const answer = base + step * 3;
+    return {
+      question: `Complete the pattern: ${sequence.join(', ')}, __`,
+      options: null,
+      correctIndex: 0,
+      answer: String(answer),
+      topic: 'alg',
+      type: 'identification',
+      inputType: 'number'
+    };
+  }
+  
+  // ID: "What is a × b? (Type your answer)" - number input
+  genMulID(numDiff) {
+    const maxNum = Math.floor(10 * (1 + numDiff * 0.3));
+    const a = this.randInt(2, maxNum);
+    const b = this.randInt(2, Math.min(maxNum, 10));
+    return {
+      question: `What is ${a} × ${b}? (Type your answer)`,
+      options: null,
+      correctIndex: 0,
+      answer: String(a * b),
+      topic: 'mul',
+      type: 'identification',
+      inputType: 'number'
+    };
+  }
+  
+  // ID: "What is a ÷ b? (Type your answer)" - number input
+  genDivID(numDiff) {
+    const maxNum = Math.floor(10 * (1 + numDiff * 0.3));
+    const b = this.randInt(2, maxNum);
+    const answer = this.randInt(1, maxNum);
+    const a = b * answer;
+    return {
+      question: `What is ${a} ÷ ${b}? (Type your answer)`,
+      options: null,
+      correctIndex: 0,
+      answer: String(answer),
+      topic: 'div',
+      type: 'identification',
+      inputType: 'number'
+    };
+  }
+  
+  // ID: "What is double/half of n?" - number input
+  genSequenceID(numDiff) {
+    const start = this.randInt(2, 30);
+    const type = this.randInt(0, 2);
+    if(type === 0) return {
+      question: `What is double of ${start}?`,
+      options: null, correctIndex: 0,
+      answer: String(start * 2), topic: 'mul',
+      type: 'identification', inputType: 'number'
+    };
+    else if(type === 1) return {
+      question: `What is half of ${start * 2}?`,
+      options: null, correctIndex: 0,
+      answer: String(start), topic: 'div',
+      type: 'identification', inputType: 'number'
+    };
+    else return {
+      question: `What is ${start} + 10?`,
+      options: null, correctIndex: 0,
+      answer: String(start + 10), topic: 'add',
+      type: 'identification', inputType: 'number'
+    };
+  }
+  
+  // Hard ID: "Solve for x: x + 5 = 12" - number input
+  genSolveForXID() {
+    const questions = [
+      {q:'Solve for x: x + 5 = 12', a:'7'},
+      {q:'Solve for x: x - 3 = 8', a:'11'},
+      {q:'Solve for x: 2x = 14', a:'7'},
+      {q:'Solve for x: x/3 = 4', a:'12'},
+      {q:'Solve for x: 3x + 1 = 10', a:'3'}
+    ];
+    const q = questions[this.randInt(0, questions.length - 1)];
+    return {
+      question: q.q,
+      options: null, correctIndex: 0,
+      answer: q.a, topic: 'alg',
+      type: 'identification', inputType: 'number'
+    };
+  }
+  
+  // Hard ID: "If x = 3, evaluate 2x + 1" - number input
+  genAlgebraEvalID() {
+    const x = this.randInt(1, 5);
+    const coeff = this.randInt(2, 4);
+    const constant = this.randInt(1, 5);
+    return {
+      question: `If x = ${x}, evaluate ${coeff}x + ${constant}`,
+      options: null, correctIndex: 0,
+      answer: String(coeff * x + constant),
+      topic: 'alg', type: 'identification', inputType: 'number'
+    };
+  }
+  
+  // Hard ID: "Simplify: 3x + 2x" - text input (e.g., "5x")
+  genAlgebraSimplifyID() {
+    const questions = [
+      {q:'Simplify: 3x + 2x (e.g., 5x)', a:'5x'},
+      {q:'Simplify: 4y - y (e.g., 3y)', a:'3y'},
+      {q:'Simplify: 7a - 3a + a (e.g., 5a)', a:'5a'}
+    ];
+    const q = questions[this.randInt(0, questions.length - 1)];
+    return {
+      question: q.q,
+      options: null, correctIndex: 0,
+      answer: q.a, topic: 'alg',
+      type: 'identification', inputType: 'text'
+    };
+  }
+
+  // ============ TRUE/FALSE GENERATORS ============
+  // These present a statement and the player chooses True or False
+  
+  // Selects appropriate T/F generator based on difficulty
+  generateTrueFalse(difficulty, numDiff) {
+    let generators;
+    if(difficulty === 0) {
+      // EASY: Simple arithmetic, comparisons, number properties
+      generators = [
+        () => this.genArithmeticTF(numDiff),
+        () => this.genComparisonTF(numDiff),
+        () => this.genNumberTF(numDiff)
+      ];
+    } else if(difficulty === 1) {
+      // MEDIUM: Arithmetic, order of operations, divisibility
+      generators = [
+        () => this.genArithmeticTF(numDiff),
+        () => this.genOrderOfOpsTF(numDiff),
+        () => this.genDivisibilityTF(numDiff)
+      ];
+    } else {
+      // HARD: Algebra statements, equations, properties
+      generators = [
+        () => this.genAlgebraStatementTF(),
+        () => this.genEquationTF(),
+        () => this.genAlgebraPropertyTF()
+      ];
+    }
+    return generators[this.randInt(0, generators.length - 1)]();
+  }
+  
+  // T/F: "True or False: a + b = c" - randomly true or false
+  genArithmeticTF(numDiff) {
+    const maxNum = Math.floor(20 * (1 + numDiff * 0.5));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, maxNum);
+    const correctAnswer = a + b;
+    const makeTrue = this.randInt(0, 1) === 0;
+    const displayedAnswer = makeTrue ? correctAnswer : correctAnswer + this.randInt(-3, 3) || this.randInt(1, 3);
+    const correct = displayedAnswer === correctAnswer;
+    return {
+      question: `True or False: ${a} + ${b} = ${displayedAnswer}`,
+      options: ['True', 'False'],
+      correctIndex: correct ? 0 : 1,
+      answer: correct ? 'True' : 'False',
+      topic: 'add',
+      type: 'trueFalse'
+    };
+  }
+  
+  // T/F: "True or False: a > b" - comparison statements
+  genComparisonTF(numDiff) {
+    const maxNum = Math.floor(50 * (1 + numDiff * 0.5));
+    const a = this.randInt(1, maxNum);
+    const b = this.randInt(1, maxNum);
+    const makeTrue = this.randInt(0, 1) === 0;
+    let operator;
+    if(makeTrue) {
+      if(a > b) operator = '>';
+      else if(a < b) operator = '<';
+      else operator = '=';
+    } else {
+      if(a > b) operator = '<'; // False: actually greater
+      else if(a < b) operator = '>'; // False: actually less
+      else operator = '≠'; // False: actually equal
+    }
+    return {
+      question: `True or False: ${a} ${operator} ${b}`,
+      options: ['True', 'False'],
+      correctIndex: makeTrue ? 0 : 1,
+      answer: makeTrue ? 'True' : 'False',
+      topic: 'alg',
+      type: 'trueFalse'
+    };
+  }
+  
+  // T/F: "True or False: n + 0 = n" - basic number properties
+  genNumberTF(numDiff) {
+    const num = this.randInt(2, 20);
+    const makeTrue = this.randInt(0, 1) === 0;
+    return makeTrue ? {
+      question: `True or False: ${num} + 0 = ${num}`,
+      options: ['True', 'False'], correctIndex: 0, answer: 'True', topic: 'alg', type: 'trueFalse'
+    } : {
+      question: `True or False: ${num} + 1 = ${num}`,
+      options: ['True', 'False'], correctIndex: 1, answer: 'False', topic: 'alg', type: 'trueFalse'
+    };
+  }
+  
+  // T/F: "True or False: a + b × c = d" - order of operations
+  genOrderOfOpsTF(numDiff) {
+    const a = this.randInt(2, 8);
+    const b = this.randInt(2, 5);
+    const c = this.randInt(1, 6);
+    const makeTrue = this.randInt(0, 1) === 0;
+    const answer = a + b * c; // Correct: multiply first
+    const wrongAnswer = (a + b) * c; // Common mistake: add first
+    return makeTrue ? {
+      question: `True or False: ${a} + ${b} × ${c} = ${answer}`,
+      options: ['True', 'False'], correctIndex: 0, answer: 'True', topic: 'alg', type: 'trueFalse'
+    } : {
+      question: `True or False: ${a} + ${b} × ${c} = ${wrongAnswer}`,
+      options: ['True', 'False'], correctIndex: 1, answer: 'False', topic: 'alg', type: 'trueFalse'
+    };
+  }
+  
+  // T/F: "True or False: n is divisible by m" - divisibility
+  genDivisibilityTF(numDiff) {
+    const base = this.randInt(2, 6);
+    const multiplier = this.randInt(2, 5);
+    const product = base * multiplier;
+    const makeTrue = this.randInt(0, 1) === 0;
+    return makeTrue ? {
+      question: `True or False: ${product} is divisible by ${base}`,
+      options: ['True', 'False'], correctIndex: 0, answer: 'True', topic: 'div', type: 'trueFalse'
+    } : {
+      question: `True or False: ${product} is divisible by ${base + this.randInt(1, 3)}`,
+      options: ['True', 'False'], correctIndex: 1, answer: 'False', topic: 'div', type: 'trueFalse'
+    };
+  }
+  
+  // Hard T/F: Algebraic statements like "If x=2, then 2x+1=5"
+  genAlgebraStatementTF() {
+    const statements = [
+      {q:'True or False: If x = 2, then 2x + 1 = 5', correct:true},
+      {q:'True or False: x² = x for all values of x', correct:false},
+      {q:'True or False: a + b = b + a (commutative property)', correct:true},
+      {q:'True or False: If 3x = 15, then x = 6', correct:false}
+    ];
+    const s = statements[this.randInt(0, statements.length - 1)];
+    return {
+      question: s.q,
+      options: ['True', 'False'],
+      correctIndex: s.correct ? 0 : 1,
+      answer: s.correct ? 'True' : 'False',
+      topic: 'alg',
+      type: 'trueFalse'
+    };
+  }
+  
+  // Hard T/F: Equation truth statements
+  genEquationTF() {
+    const statements = [
+      {q:'True or False: 2 + 3 = 5 is an equation', correct:true},
+      {q:'True or False: 5 > 3 + 2 is true', correct:false},
+      {q:'True or False: The solution to x + 4 = 9 is x = 5', correct:true}
+    ];
+    const s = statements[this.randInt(0, statements.length - 1)];
+    return {
+      question: s.q,
+      options: ['True', 'False'],
+      correctIndex: s.correct ? 0 : 1,
+      answer: s.correct ? 'True' : 'False',
+      topic: 'alg',
+      type: 'trueFalse'
+    };
+  }
+  
+  // Hard T/F: Algebraic property statements
+  genAlgebraPropertyTF() {
+    const statements = [
+      {q:'True or False: (a + b) + c = a + (b + c) is associative', correct:true},
+      {q:'True or False: 3(x + 2) = 3x + 2', correct:false},
+      {q:'True or False: 1 is the multiplicative identity', correct:true}
+    ];
+    const s = statements[this.randInt(0, statements.length - 1)];
+    return {
+      question: s.q,
+      options: ['True', 'False'],
+      correctIndex: s.correct ? 0 : 1,
+      answer: s.correct ? 'True' : 'False',
+      topic: 'alg',
+      type: 'trueFalse'
+    };
+  }
+
+  // ============ UTILITY METHODS ============
+  
+  // Generates plausible wrong answers (distractors) for multiple choice
+  generateDistractors(correct, count) {
+    const distractors = new Set();
+    let attempts = 0;
+    // Try to generate wrong answers near the correct value
+    while(distractors.size < count - 1 && attempts < 50) {
+      attempts++;
+      const offset = this.randInt(-Math.max(5, Math.floor(Math.abs(correct) * 0.3)), Math.max(5, Math.floor(Math.abs(correct) * 0.3)));
+      const distractor = correct + offset;
+      if(distractor !== correct && distractor >= 0) {
+        distractors.add(distractor);
+      }
+    }
+    // Fallback: add sequential numbers if not enough distractors
+    while(distractors.size < count - 1) {
+      distractors.add(correct + distractors.size + 1);
+    }
+    // Shuffle: correct answer mixed with distractors
+    const result = [correct, ...Array.from(distractors)];
+    return this.shuffle(result);
+  }
+}
+const mathGen = new MathGenerator();
+
+// ---- GAME STATE ----
+const STATE = {
+  MENU: 'menu', DIFFICULTY_SELECT: 'difficultySelect', MODE_SELECT: 'modeSelect', HERO_SELECT: 'heroSelect',
+  SHOP: 'shop', LEADERBOARD: 'leaderboard', SETTINGS: 'settings',
+  ADVENTURE_MAP: 'adventureMap', BATTLE: 'battle', PAUSE: 'pause',
+  BATTLE_RESULT: 'battleResult', GAME_OVER: 'gameOver',
+  TIME_ATTACK: 'timeAttack', ENDLESS: 'endless',
+  NAME_INPUT: 'nameInput', TEACHER: 'teacher'
+};
+
+let gameState = STATE.MENU;
+let menuSelection = 0;
+let transitioning = false;
+let transitionAlpha = 0;
+let transitionTarget = null;
+let transitionCallback = null;
+
+// ---- PLAYER DATA ----
+let playerData = {
+  heroIndex: 0,
+  level: 1,
+  xp: 0,
+  xpToNext: 50,
+  coins: 0,
+  currentArea: 0,
+  adventureLevel: 1,
+  maxAreaReached: 0,
+  adventurePoints: 0,
+  difficulty: 0,
+  selectedMode: 0, // 0: adventure, 1: timeAttack, 2: endless
+  powerUps: {hint:3, freeze:2, double:1},
+  unlockedSkins: [0],
+  theme: 'dark',
+  soundEnabled: true,
+  stats: saveSys.getStats()
+};
+
+function loadPlayerData() {
+  const saved = saveSys.load();
+  if(saved) {
+    Object.assign(playerData, saved);
+    playerData.stats = saveSys.getStats();
+    currentTheme = playerData.theme || 'dark';
+    audio.enabled = playerData.soundEnabled;
+  }
+}
+
+function savePlayerData() {
+  saveSys.save(playerData);
+  saveSys.saveStats(playerData.stats);
+}
+
+// ---- BATTLE STATE ----
+class BattleState {
+  constructor(mode, areaIdx, isBoss, adventureLvl) {
+    this.mode = mode;
+    this.areaIdx = areaIdx;
+    this.isBoss = isBoss;
+    this.adventureLvl = adventureLvl || 1;
+    
+    // SAVE STARTING LEVEL AT BATTLE START
+    this.battleStartLevel = playerData.adventureLevel;
+    
+    const hero = HEROES[playerData.heroIndex];
+    this.playerHp = hero.maxHp + (playerData.level-1)*10;
+    this.playerMaxHp = this.playerHp;
+    this.playerAtk = hero.atk + (playerData.level-1)*2;
+    this.playerDef = hero.def + (playerData.level-1);
+    
+    // Enemy setup
+    let enemyKey;
+    if(isBoss) {
+      // Level 20 is the final Math King boss
+      if(adventureLvl === 20) {
+        enemyKey = 'mathKing';
+      // For every 5th level, use non-slime boss NPCs
+      } else if(adventureLvl % 5 === 0 && adventureLvl > 0) {
+        const nonSlimeBosses = ['skeleton', 'golem', 'wizard', 'dragon'];
+        enemyKey = nonSlimeBosses[Math.floor(Math.random() * nonSlimeBosses.length)];
+      } else {
+        enemyKey = AREAS[areaIdx].boss;
+      }
+    } else {
+      const enemies = AREAS[areaIdx].enemies;
+      enemyKey = enemies[Math.floor(Math.random()*enemies.length)];
+    }
+    const et = ENEMY_TYPES[enemyKey];
+    const stageScaling = Math.floor((adventureLvl - 1) / 5) * 0.2; // Additional 20% damage per 5 stages
+    const scaleMult = 1 + (playerData.level-1)*0.15 + (adventureLvl-1)*0.1 + stageScaling;
+    this.enemyKey = enemyKey;
+    this.enemyName = et.name;
+    this.enemyHp = Math.floor(et.hpBase * scaleMult * (isBoss?2:1));
+    this.enemyMaxHp = this.enemyHp;
+    this.enemyAtk = Math.floor(et.atkBase * scaleMult * (isBoss?1.5:1) * (1 + stageScaling)); // Extra damage scaling for bosses
+    this.enemyColor = et.color;
+    this.enemyDraw = et.draw;
+    
+    // Problem - use player's selected difficulty for operations, area for number scaling
+    this.difficulty = playerData.difficulty; // Use selected difficulty for operation types
+    this.areaScaling = areaIdx < 2 ? 0 : areaIdx < 4 ? 1 : 2; // Use area for number complexity
+    this.problem = null;
+    this.selectedOption = -1;
+    this.optionHover = -1;
+    
+    // Identification question state (text input)
+    this.userInput = ''; // Stores typed answer for ID questions
+    this.inputFocused = false; // Whether the input field is active
+    
+    // Timer
+    this.timerMax = 10000;
+    this.timerLeft = this.timerMax;
+    this.timerFrozen = false;
+    this.timerFreezeEnd = 0;
+    
+    // Combo
+    this.combo = 0;
+    this.maxCombo = 0;
+    this.comboMultiplier = 1;
+    
+    // Power-ups
+    this.hintUsed = false;
+    this.hintRemoved = [];
+    this.doubleDamage = false;
+    
+    // Animation
+    this.shakeTimer = 0;
+    this.playerAttackAnim = 0;
+    this.enemyAttackAnim = 0;
+    this.flashTimer = 0;
+    this.flashColor = '';
+    this.showExplanation = false;
+    this.explanationText = '';
+    this.correctAnswer = '';
+    this.answered = false;
+    this.answerCorrect = false;
+    this.answerDelay = 0;
+    this.answerLevelProcessed = false;
+    this.enemyDead = false;
+    this.playerDead = false;
+    this.victory = false;
+    this.victoryRewardsClaimed = false;
+    this.coinsEarned = 0;
+    this.xpEarned = 0;
+    
+    // Time Attack
+    this.timeAttackTimer = 60000;
+    this.timeAttackScore = 0;
+    
+    // Endless
+    this.endlessKills = 0;
+    this.endlessWave = 1;
+
+    this.coinsEarned = 0;
+    this.xpEarned = 0;
+    
+    this.generateProblem();
+  }
+  
+  generateProblem() {
+    this.problem = mathGen.generate(this.difficulty, this.areaScaling, this.isBoss);
+    this.selectedOption = -1;
+    this.userInput = '';
+    // Auto-focus input for identification questions
+    this.inputFocused = this.problem.type === 'identification';
+    if(this.inputFocused) {
+      hiddenInput.value = '';
+      hiddenInput.focus();
+    }
+    this.timerLeft = this.timerMax;
+    this.timerFrozen = false;
+    this.hintUsed = false;
+    this.hintRemoved = [];
+    this.showExplanation = false;
+    this.answered = false;
+    this.answerCorrect = false;
+    this.answerDelay = 0;
+    this.answerLevelProcessed = false;
+    this.enemyDead = false;
+  }
+  
+  useHint() {
+    if(playerData.powerUps.hint <= 0 || this.hintUsed || this.answered) return;
+    // Hint only works for multiple choice/true-false (not identification)
+    if(this.problem.type === 'identification') return;
+    playerData.powerUps.hint--;
+    this.hintUsed = true;
+    audio.play('powerup');
+    const wrong = [];
+    for(let i=0;i<this.problem.options.length;i++) {
+      if(i !== this.problem.correctIndex) wrong.push(i);
+    }
+    // Remove 2 wrong answers
+    for(let i=0;i<2&&wrong.length>1;i++) {
+      const idx = Math.floor(Math.random()*wrong.length);
+      this.hintRemoved.push(wrong[idx]);
+      wrong.splice(idx,1);
+    }
+  }
+  
+  useFreeze() {
+    if(playerData.powerUps.freeze <= 0 || this.timerFrozen || this.answered) return;
+    playerData.powerUps.freeze--;
+    this.timerFrozen = true;
+    this.timerFreezeEnd = Date.now() + 5000;
+    audio.play('powerup');
+  }
+  
+  useDouble() {
+    if(playerData.powerUps.double <= 0 || this.doubleDamage || this.answered) return;
+    playerData.powerUps.double--;
+    this.doubleDamage = true;
+    audio.play('powerup');
+  }
+  
+  // Checks if the typed answer matches the correct answer (for identification questions)
+  checkIdentificationAnswer(userAnswer) {
+    if(this.problem.type !== 'identification') return false;
+    const correctAnswer = String(this.problem.answer).toLowerCase().trim();
+    const userProvided = String(userAnswer).toLowerCase().trim();
+    // Number comparison with tolerance for floating point
+    if(this.problem.inputType === 'number') {
+      const correctNum = parseFloat(correctAnswer);
+      const userNum = parseFloat(userProvided);
+      return !isNaN(correctNum) && !isNaN(userNum) && Math.abs(correctNum - userNum) < 0.001;
+    }
+    // Text comparison (case-insensitive, ignores extra spaces)
+    return correctAnswer === userProvided || 
+           correctAnswer.replace(/\s+/g, '') === userProvided.replace(/\s+/g, '');
+  }
+  
+  // Handles selection of an answer (MC or T/F)
+  selectAnswer(idx) {
+    if(this.answered) return;
+    // Skip if option was removed by hint
+    if(this.problem.type !== 'identification' && this.hintRemoved.includes(idx)) return;
+    this.answered = true;
+    this.selectedOption = this.problem.type === 'identification' ? 0 : idx;
+    
+    // Check correctness
+    if(this.problem.type === 'identification') {
+      if(this.checkIdentificationAnswer(this.userInput)) {
+        this.handleCorrectAnswer();
+      } else {
+        this.handleWrongAnswer();
+      }
+    } else if(idx === this.problem.correctIndex) {
+      this.handleCorrectAnswer();
+    } else {
+      this.handleWrongAnswer();
+    }
+  }
+  
+  // Submits the typed answer for identification questions
+  submitIdentificationAnswer() {
+    if(this.answered || !this.userInput.trim()) return;
+    this.answered = true;
+    this.selectedOption = 0;
+    if(this.checkIdentificationAnswer(this.userInput)) {
+      this.handleCorrectAnswer();
+    } else {
+      this.handleWrongAnswer();
+    }
+  }
+  
+  // Handles a correct answer: damage enemy, earn rewards, update stats
+  handleCorrectAnswer() {
+    this.answerCorrect = true;
+    this.combo++;
+    if(this.combo > this.maxCombo) this.maxCombo = this.combo;
+    this.comboMultiplier = this.combo >= 3 ? 1 + (this.combo-2)*0.5 : 1;
+    
+    // Calculate damage based on timer remaining and combo multiplier
+    let dmg = Math.floor(this.playerAtk * (0.5 + (this.timerLeft/this.timerMax)*0.5) * this.comboMultiplier);
+    if(this.doubleDamage) { dmg *= 2; this.doubleDamage = false; }
+    
+    this.enemyHp = Math.max(0, this.enemyHp - dmg);
+    this.playerAttackAnim = 15;
+    this.flashColor = T().success;
+    this.flashTimer = 8;
+    audio.play('correct');
+    
+    particles.emit(W*0.7,H*0.35,15,{colors:['#ffcc00','#ff8800','#ffffff'],speedMin:2,speedMax:6,lifeMin:15,lifeMax:30,sizeMin:2,sizeMax:5,type:'star',gravity:0.1});
+    
+    // Update stats
+    playerData.stats.totalCorrect++;
+    if(playerData.stats.topics[this.problem.topic]) playerData.stats.topics[this.problem.topic].c++;
+    
+    // Coins reward
+    const coinGain = Math.floor(10 * this.comboMultiplier);
+    this.coinsEarned += coinGain;
+    playerData.coins += coinGain;
+    
+    // XP reward
+    const xpGain = Math.floor(5 * this.comboMultiplier * (this.isBoss?3:1));
+    this.xpEarned += xpGain;
+    playerData.xp += xpGain;
+    // Level up check
+    while(playerData.xp >= playerData.xpToNext) {
+      playerData.xp -= playerData.xpToNext;
+      playerData.level++;
+      playerData.xpToNext = Math.floor(playerData.xpToNext * 1.3);
+      this.playerMaxHp = HEROES[playerData.heroIndex].maxHp + (playerData.level-1)*10;
+      this.playerHp = this.playerMaxHp;
+      this.playerAtk = HEROES[playerData.heroIndex].atk + (playerData.level-1)*2;
+      this.playerDef = HEROES[playerData.heroIndex].def + (playerData.level-1);
+      audio.play('levelup');
+      particles.emit(W*0.3,H*0.5,30,{colors:['#4488ff','#88aaff','#ffffff'],speedMin:1,speedMax:4,lifeMin:20,lifeMax:40,sizeMin:2,sizeMax:6,type:'star',gravity:-0.05});
+    }
+    
+    // Adventure Points
+    if(this.mode === 'adventure') {
+      const pointsGain = Math.floor(10 * this.comboMultiplier * (this.isBoss ? 5 : 1));
+      playerData.adventurePoints += pointsGain;
+    }
+    
+    if(this.mode === 'timeAttack') this.timeAttackScore++;
+    
+    // Enemy defeated check
+    if(this.enemyHp <= 0) {
+      this.enemyDead = true;
+      audio.play('hit');
+      particles.emit(W*0.7,H*0.35,30,{colors:['#ff4444','#ff8800','#ffcc00'],speedMin:2,speedMax:8,lifeMin:20,lifeMax:40,sizeMin:3,sizeMax:7,type:'square',gravity:0.15});
+    }
+    
+    this.answerDelay = this.enemyDead ? 60 : 40;
+    savePlayerData();
+  }
+  
+  // Handles a wrong answer: take damage, break combo, show correct answer
+  handleWrongAnswer() {
+    this.answerCorrect = false;
+    this.combo = 0;
+    this.comboMultiplier = 1;
+    
+    // Player takes damage
+    let dmg = Math.floor(this.enemyAtk * (1 - this.playerDef/(this.playerDef+50)));
+    this.playerHp = Math.max(0, this.playerHp - dmg);
+    this.enemyAttackAnim = 15;
+    this.shakeTimer = 15;
+    this.flashColor = T().error;
+    this.flashTimer = 8;
+    audio.play('wrong');
+    
+    particles.emit(W*0.3,H*0.5,10,{colors:['#ff4444','#ff0000'],speedMin:1,speedMax:4,lifeMin:10,lifeMax:20,sizeMin:2,sizeMax:4,type:'square',gravity:0.1});
+    
+    // Show the correct answer
+    this.showExplanation = true;
+    this.correctAnswer = this.problem.answer !== undefined ? 
+      String(this.problem.answer) : 
+      (this.problem.options ? String(this.problem.options[this.problem.correctIndex]) : '');
+    this.explanationText = `The correct answer is: ${this.correctAnswer}`;
+    
+    // Update stats
+    playerData.stats.totalWrong++;
+    if(playerData.stats.topics[this.problem.topic]) playerData.stats.topics[this.problem.topic].w++;
+    
+    if(this.playerHp <= 0) {
+      this.playerDead = true;
+      audio.play('playerHit');
+    }
+    
+    this.answerDelay = this.playerDead ? 60 : 50;
+    savePlayerData();
+  }
+  
+  update(dt) {
+    if(this.shakeTimer > 0) this.shakeTimer--;
+    if(this.playerAttackAnim > 0) this.playerAttackAnim--;
+    if(this.enemyAttackAnim > 0) this.enemyAttackAnim--;
+    if(this.flashTimer > 0) this.flashTimer--;
+    
+    // Timer countdown
+    if(!this.answered && !this.playerDead && !this.enemyDead) {
+      if(this.timerFrozen) {
+        if(Date.now() >= this.timerFreezeEnd) this.timerFrozen = false;
+      } else {
+        this.timerLeft -= dt;
+        if(this.timerLeft <= 0) {
+          this.timerLeft = 0;
+          // Time's up = wrong answer
+          this.answered = true;
+          this.answerCorrect = false;
+          this.combo = 0;
+          this.comboMultiplier = 1;
+          let dmg = Math.floor(this.enemyAtk * (1 - this.playerDef/(this.playerDef+50)));
+          this.playerHp = Math.max(0, this.playerHp - dmg);
+          this.enemyAttackAnim = 15;
+          this.shakeTimer = 15;
+          this.flashColor = T().warning;
+          this.flashTimer = 8;
+          audio.play('wrong');
+          this.showExplanation = true;
+          // Show correct answer based on question type
+          this.correctAnswer = this.problem.type === 'identification' ? 
+            String(this.problem.answer) : 
+            String(this.problem.options[this.problem.correctIndex]);
+          this.explanationText = `Time's up! Answer: ${this.correctAnswer}`;
+          playerData.stats.totalWrong++;
+          if(playerData.stats.topics[this.problem.topic]) playerData.stats.topics[this.problem.topic].w++;
+          if(this.playerHp <= 0) this.playerDead = true;
+          this.answerDelay = this.playerDead ? 60 : 50;
+          savePlayerData();
+        }
+      }
+    }
+    
+    // Time Attack timer
+    if(this.mode === 'timeAttack' && !this.playerDead) {
+      this.timeAttackTimer -= dt;
+      if(this.timeAttackTimer <= 0) {
+        this.timeAttackTimer = 0;
+        this.playerDead = true;
+        this.answerDelay = 60;
+      }
+    }
+    
+    // Answer delay (pause between questions)
+    if(this.answered && this.answerDelay > 0) {
+      this.answerDelay--;
+      if(this.answerDelay <= 0) {
+        if(this.enemyDead) {
+          if(this.mode === 'endless') {
+            this.endlessKills++;
+            this.endlessWave++;
+            this.spawnNextEndlessEnemy();
+            this.generateProblem();
+          } else if(this.mode === 'timeAttack') {
+            this.spawnNextTimeAttackEnemy();
+            this.generateProblem();
+          } else {
+            this.victory = true;
+            audio.play('levelup');
+          }
+        } else if(this.playerDead) {
+          audio.play('gameover');
+        } else {
+          this.generateProblem();
+        }
+      }
+    }
+  }
+  
+  spawnNextEndlessEnemy() {
+    const waveScale = 1 + this.endlessWave * 0.2;
+    const enemyKeys = Object.keys(ENEMY_TYPES).filter(k=>k!=='mathKing');
+    const ek = enemyKeys[Math.floor(Math.random()*enemyKeys.length)];
+    const et = ENEMY_TYPES[ek];
+    this.enemyKey = ek;
+    this.enemyName = et.name;
+    this.enemyHp = Math.floor(et.hpBase * waveScale);
+    this.enemyMaxHp = this.enemyHp;
+    this.enemyAtk = Math.floor(et.atkBase * waveScale);
+    this.enemyColor = et.color;
+    this.enemyDraw = et.draw;
+    this.isBoss = this.endlessWave % 5 === 0;
+    if(this.isBoss) {
+      this.enemyHp *= 2;
+      this.enemyMaxHp = this.enemyHp;
+      audio.play('boss');
+    }
+    this.difficulty = Math.min(2, Math.floor(this.endlessWave/4));
+    // Heal a bit
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.floor(this.playerMaxHp*0.15));
+  }
+
+  spawnNextTimeAttackEnemy() {
+    // Spawn random enemies for Time Attack mode
+    const enemyKeys = Object.keys(ENEMY_TYPES).filter(k=>k!=='mathKing');
+    const ek = enemyKeys[Math.floor(Math.random()*enemyKeys.length)];
+    const et = ENEMY_TYPES[ek];
+    this.enemyKey = ek;
+    this.enemyName = et.name;
+    this.enemyHp = Math.floor(et.hpBase * 1.2);
+    this.enemyMaxHp = this.enemyHp;
+    this.enemyAtk = Math.floor(et.atkBase * 1.2);
+    this.enemyColor = et.color;
+    this.enemyDraw = et.draw;
+    this.isBoss = false;
+    // Heal a bit between enemies
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.floor(this.playerMaxHp*0.1));
+  }
+}
+
+// ---- INPUT SYSTEM ----
+const input = {
+  mouseX: 0, mouseY: 0,
+  clicked: false,
+  keyPressed: {},
+  keysJustPressed: {},
+  touchActive: false,
+  
+  init() {
+    canvas.addEventListener('mousemove', e => {
+      const rect = canvas.getBoundingClientRect();
+      this.mouseX = (e.clientX - rect.left) / scale;
+      this.mouseY = (e.clientY - rect.top) / scale;
+    });
+    canvas.addEventListener('mousedown', e => {
+      this.clicked = true;
+      if(!audio.ctx) audio.init();
+    });
+    canvas.addEventListener('touchstart', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches[0];
+      this.mouseX = (t.clientX - rect.left) / scale;
+      this.mouseY = (t.clientY - rect.top) / scale;
+      this.clicked = true;
+      this.touchActive = true;
+      if(!audio.ctx) audio.init();
+    }, {passive:false});
+    canvas.addEventListener('touchmove', e => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const t = e.touches[0];
+      this.mouseX = (t.clientX - rect.left) / scale;
+      this.mouseY = (t.clientY - rect.top) / scale;
+    }, {passive:false});
+    canvas.addEventListener('touchend', e => { e.preventDefault(); }, {passive:false});
+    document.addEventListener('keydown', e => {
+      if(!this.keyPressed[e.key]) this.keysJustPressed[e.key] = true;
+      this.keyPressed[e.key] = true;
+      if(!audio.ctx) audio.init();
+    });
+    document.addEventListener('keyup', e => { this.keyPressed[e.key] = false; });
+    
+    // Hidden input handler for mobile text entry (identification questions)
+    hiddenInput.addEventListener('input', (e) => {
+      if(gameState === STATE.BATTLE && battle && battle.problem && battle.problem.type === 'identification' && !battle.answered) {
+        battle.userInput = e.target.value;
+      }
+    });
+    hiddenInput.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter' && gameState === STATE.BATTLE && battle && !battle.answered && battle.userInput.trim()) {
+        battle.submitIdentificationAnswer();
+        e.target.value = '';
+        e.preventDefault();
+      }
+    });
+  },
+  
+  isJustPressed(key) { return !!this.keysJustPressed[key]; },
+  consumeClick() { const c = this.clicked; this.clicked = false; return c; },
+  endFrame() { this.keysJustPressed = {}; this.clicked = false; }
+};
+
+// ---- UI HELPERS ----
+function drawPanel(x,y,w,h,borderColor) {
+  const t = T();
+  ctx.fillStyle = t.panel;
+  ctx.strokeStyle = borderColor || t.panelBorder;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const r = 6;
+  ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();ctx.fill();ctx.stroke();
+}
+
+function drawButton(x,y,w,h,text,isHover,isSelected) {
+  const t = T();
+  const bgColor = isSelected ? t.accent : (isHover ? t.buttonHover : t.button);
+  const textColor = isSelected ? '#fff' : t.buttonText;
+  ctx.fillStyle = bgColor;
+  ctx.strokeStyle = isSelected ? t.accent : t.panelBorder;
+  ctx.lineWidth = isSelected ? 3 : 2;
+  ctx.beginPath();
+  const r = 8;
+  ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle = textColor;
+  ctx.font = `bold ${Math.min(h*0.45,16)}px Courier New`;
+  ctx.textAlign = 'center';ctx.textBaseline = 'middle';
+  ctx.fillText(text, x+w/2, y+h/2);
+  return isHover && input.consumeClick();
+}
+
+function isInRect(mx,my,x,y,w,h) { return mx>=x&&mx<=x+w&&my>=y&&my<=y+h; }
+
+function drawHPBar(x,y,w,h,current,max,color,bgColor) {
+  ctx.fillStyle = bgColor || T().hpBarBg;
+  ctx.fillRect(x,y,w,h);
+  const pct = Math.max(0,current/max);
+  ctx.fillStyle = color || T().hpBar;
+  ctx.fillRect(x,y,w*pct,h);
+  ctx.strokeStyle = T().panelBorder;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x,y,w,h);
+}
+
+function drawText(text,x,y,size,color,align,baseline) {
+  ctx.fillStyle = color || T().text;
+  ctx.font = `bold ${size}px Courier New`;
+  ctx.textAlign = align || 'left';
+  ctx.textBaseline = baseline || 'top';
+  const lines = String(text).split('\n');
+  const lineHeight = size * 1.3;
+  const startY = y - (lines.length - 1) * lineHeight / 2;
+  lines.forEach((line, i) => {
+    ctx.fillText(line, x, startY + i * lineHeight);
+  });
+}
+
+// ---- SCREEN DRAWING FUNCTIONS ----
+
+function drawMenu() {
+  const t = T();
+  // Background
+  ctx.fillStyle = t.bg;
+  ctx.fillRect(0,0,W,H);
+  
+  // Stars
+  for(let i=0;i<50;i++){
+    const sx = (i*137+frameCount*0.1*(i%3+1))%W;
+    const sy = (i*97+Math.sin(frameCount*0.01+i)*10)%H;
+    const bright = 0.3+Math.sin(frameCount*0.03+i)*0.3;
+    ctx.fillStyle=`rgba(255,255,255,${bright})`;
+    ctx.fillRect(sx,sy,2,2);
+  }
+  
+  // Title
+  const titleY = H*0.12;
+  ctx.save();
+  const titleScale = 1 + Math.sin(frameCount*0.03)*0.02;
+  ctx.translate(W/2, titleY+30);ctx.scale(titleScale,titleScale);ctx.translate(-W/2,-(titleY+30));
+  drawText('⚔️ MATH QUEST ⚔️',W/2,titleY,Math.min(36,W*0.045),t.accent,'center');
+  drawText('Battle of Numbers',W/2,titleY+40,Math.min(20,W*0.025),t.textDim,'center');
+  ctx.restore();
+  
+  // Menu buttons
+  const btnW = Math.min(280, W*0.6);
+  const btnH = 50;
+  const startY = H*0.35;
+  const gap = 12;
+  const items = ['Play','Shop','Leaderboard','Settings','Teacher Mode'];
+  
+  items.forEach((item,i) => {
+    const bx = W/2-btnW/2;
+    const by = startY + i*(btnH+gap);
+    const hover = isInRect(input.mouseX,input.mouseY,bx,by,btnW,btnH);
+    if(drawButton(bx,by,btnW,btnH,item,hover,menuSelection===i)) {
+      audio.play('select');
+      switch(i) {
+        case 0: startTransition(STATE.DIFFICULTY_SELECT); break;
+        case 1: startTransition(STATE.SHOP); break;
+        case 2: startTransition(STATE.LEADERBOARD); break;
+        case 3: startTransition(STATE.SETTINGS); break;
+        case 4: startTransition(STATE.TEACHER); break;
+      }
+    }
+  });
+  
+  // Coins display
+  drawText(`🪙 ${playerData.coins}`,W/2,H*0.92,18,'#ffcc00','center');
+  drawText(`Lv.${playerData.level}`,W/2,H*0.96,14,t.textDim,'center');
+  
+  // Keyboard nav
+  if(input.isJustPressed('ArrowDown')) { menuSelection = (menuSelection+1)%5; audio.play('tick'); }
+  if(input.isJustPressed('ArrowUp')) { menuSelection = (menuSelection+4)%5; audio.play('tick'); }
+  if(input.isJustPressed('Enter')) {
+    audio.play('select');
+    switch(menuSelection) {
+      case 0: startTransition(STATE.DIFFICULTY_SELECT); break;
+      case 1: startTransition(STATE.SHOP); break;
+      case 2: startTransition(STATE.LEADERBOARD); break;
+      case 3: startTransition(STATE.SETTINGS); break;
+      case 4: startTransition(STATE.TEACHER); break;
+    }
+  }
+}
+
+function drawDifficultySelect() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  
+  drawText('SELECT DIFFICULTY',W/2,H*0.1,28,t.accent,'center');
+  drawText('Choose your challenge level',W/2,H*0.16,14,t.textDim,'center');
+  
+  // Updated descriptions to reflect new question types
+  const difficulties = [
+    {name:'EASY',icon:'🟢',desc:'Addition & Subtraction\nPerfect for beginners!',color:'#44ff44',problems:0},
+    {name:'MEDIUM',icon:'🟡',desc:'All Basic Operations\nAddition, Subtraction,\nMultiplication & Division!',color:'#ffaa00',problems:1},
+    {name:'HARD',icon:'🔴',desc:'Basic Algebra\nUltimate Challenge!',color:'#ff4444',problems:2},
+  ];
+  
+  const cardW = Math.min(200,W*0.25);
+  const cardH = 280;
+  const startX = W/2 - (difficulties.length*cardW + (difficulties.length-1)*20)/2;
+  
+  difficulties.forEach((d,i) => {
+    const cx = startX + i*(cardW+20);
+    const cy = H*0.28;
+    const hover = isInRect(input.mouseX,input.mouseY,cx,cy,cardW,cardH);
+    const isSelected = playerData.difficulty === i;
+    
+    drawPanel(cx,cy,cardW,cardH, isSelected ? t.success : hover ? t.accent : t.panelBorder);
+    
+    // Icon
+    ctx.fillStyle = d.color;
+    ctx.font = 'bold 48px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText(d.icon, cx+cardW/2, cy+25);
+    
+    // Name
+    drawText(d.name, cx+cardW/2, cy+75, 16, d.color, 'center');
+    
+    // Description
+    drawText(d.desc, cx+cardW/2, cy+135, 10, t.textDim, 'center');
+    
+    // Selection indicator
+    if(isSelected) {
+      drawText('✓ SELECTED', cx+cardW/2, cy+cardH-15, 11, t.success, 'center');
+    }
+    
+    if(hover && input.consumeClick()) {
+      audio.play('select');
+      playerData.difficulty = i;
+    }
+  });
+  
+  // Next button
+  if(drawButton(W/2-60,H*0.78,120,40,'Next →',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.78,120,40),false)) {
+    audio.play('select');startTransition(STATE.MODE_SELECT);
+  }
+  
+  // Back button
+  if(drawButton(W/2-60,H*0.88,120,40,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.88,120,40),false)) {
+    audio.play('select');startTransition(STATE.MENU);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MENU);}
+}
+
+function drawModeSelect() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  
+  drawText('SELECT MODE',W/2,H*0.08,28,t.accent,'center');
+  
+  const modes = [
+    {name:'🗺️ Adventure',desc:'20+ levels! Defeat the Math King!',state:STATE.HERO_SELECT},
+    {name:'⏱️ Time Attack',desc:'60 seconds. Max correct answers!',state:STATE.TIME_ATTACK},
+    {name:'♾️ Endless',desc:'Survive as long as you can!',state:STATE.ENDLESS},
+  ];
+  
+  const cardW = Math.min(240,W*0.28);
+  const cardH = 180;
+  const startX = W/2 - (modes.length*cardW + (modes.length-1)*15)/2;
+  
+  modes.forEach((m,i) => {
+    const cx = startX + i*(cardW+15);
+    const cy = H*0.25;
+    const hover = isInRect(input.mouseX,input.mouseY,cx,cy,cardW,cardH);
+    const isSelected = playerData.selectedMode === i;
+    
+    drawPanel(cx,cy,cardW,cardH, isSelected ? t.success : hover ? t.accent : t.panelBorder);
+    drawText(m.name,cx+cardW/2,cy+20,18,isSelected ? t.success : hover ? t.accent : t.text,'center');
+    drawText(m.desc,cx+cardW/2,cy+60,11,t.textDim,'center');
+    
+    // Preview icon
+    const iconY = cy+110;
+    ctx.save();ctx.translate(cx+cardW/2,iconY);
+    if(i===0){drawPixelChar(-20,-30,3,HEROES[playerData.heroIndex].colors,false,frameCount*0.1);}
+    else if(i===1){ctx.fillStyle='#ffaa00';ctx.font='bold 40px Courier New';ctx.textAlign='center';ctx.fillText('⏱',0,10);}
+    else{ctx.fillStyle='#ff4444';ctx.font='bold 40px Courier New';ctx.textAlign='center';ctx.fillText('∞',0,10);}
+    ctx.restore();
+    
+    // Selection indicator
+    if(isSelected) {
+      drawText('✓ SELECTED', cx+cardW/2, cy+cardH-15, 11, t.success, 'center');
+    }
+    
+    if(hover && input.consumeClick()) {
+      audio.play('select');
+      playerData.selectedMode = i;
+    }
+  });
+  
+  // Next button
+  if(drawButton(W/2-60,H*0.78,120,40,'Next →',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.78,120,40),false)) {
+    audio.play('select');
+    if(playerData.selectedMode === 0) { // Adventure
+      startTransition(STATE.HERO_SELECT);
+    } else if(playerData.selectedMode === 1) { // Time Attack
+      startBattle('timeAttack');
+    } else { // Endless
+      startBattle('endless');
+    }
+  }
+  
+  // Back button
+  if(drawButton(W/2-60,H*0.88,120,40,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.88,120,40),false)) {
+    audio.play('select');startTransition(STATE.DIFFICULTY_SELECT);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.DIFFICULTY_SELECT);}
+}
+
+function drawHeroSelect() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('CHOOSE YOUR HERO',W/2,H*0.06,24,t.accent,'center');
+  
+  const cardW = Math.min(140,W*0.17);
+  const cardH = 240;
+  const totalW = HEROES.length*cardW + (HEROES.length-1)*10;
+  const startX = W/2 - totalW/2;
+  
+  HEROES.forEach((hero,i) => {
+    const cx = startX + i*(cardW+10);
+    const cy = H*0.15;
+    const unlocked = playerData.unlockedSkins.includes(i);
+    const hover = isInRect(input.mouseX,input.mouseY,cx,cy,cardW,cardH);
+    const selected = playerData.heroIndex === i;
+    
+    drawPanel(cx,cy,cardW,cardH, selected?t.accent:hover?t.panelBorder:'#333');
+    
+    if(unlocked) {
+      drawPixelChar(cx+cardW/2-24,cy+15,3,hero.colors,false,frameCount*0.05);
+      drawText(hero.name,cx+cardW/2,cy+115,13,t.text,'center');
+      drawText(`HP:${hero.maxHp} ATK:${hero.atk}`,cx+cardW/2,cy+135,9,t.textDim,'center');
+      drawText(`DEF:${hero.def} SPD:${hero.speed}`,cx+cardW/2,cy+150,9,t.textDim,'center');
+      drawText(hero.desc,cx+cardW/2,cy+170,8,t.textDim,'center');
+      if(selected) drawText('✓ SELECTED',cx+cardW/2,cy+200,11,t.success,'center');
+      else if(hover && input.consumeClick()) { playerData.heroIndex=i;audio.play('select');savePlayerData(); }
+    } else {
+      ctx.fillStyle='rgba(0,0,0,0.5)';ctx.fillRect(cx+5,cy+5,cardW-10,cardH-10);
+      drawText('🔒 LOCKED',cx+cardW/2,cy+cardH/2,14,t.textDim,'center');
+      drawText('Buy in Shop',cx+cardW/2,cy+cardH/2+20,10,t.textDim,'center');
+    }
+  });
+  
+  // Next button
+  const nextBtnY = H*0.82;
+  if(drawButton(W/2-80,nextBtnY,160,45,'Next →',isInRect(input.mouseX,input.mouseY,W/2-80,nextBtnY,160,45),false)) {
+    audio.play('select');
+    startBattle('adventure');
+  }
+  
+  if(drawButton(W/2-60,H*0.92,120,35,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.92,120,35),false)) {
+    audio.play('select');startTransition(STATE.MODE_SELECT);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MODE_SELECT);}
+}
+
+function drawShop() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('🛒 SHOP',W/2,H*0.06,28,t.accent,'center');
+  drawText(`🪙 ${playerData.coins}`,W/2,H*0.12,18,'#ffcc00','center');
+  
+  const items = [
+    {name:'Hint',desc:'Remove 2 wrong answers',cost:30,field:'hint',icon:'💡'},
+    {name:'Freeze Timer',desc:'Pause timer for 5s',cost:40,field:'freeze',icon:'❄️'},
+    {name:'Double Damage',desc:'2x damage on next hit',cost:50,field:'double',icon:'⚡'},
+    {name:'Heal Potion',desc:'Restore 30% HP in battle',cost:25,field:'heal',icon:'❤️'},
+  ];
+  
+  // Power-ups
+  const pw = Math.min(160,W*0.22);
+  const ph = 130;
+  const ptw = items.length*pw + (items.length-1)*10;
+  const psx = W/2-ptw/2;
+  
+  drawText('Power-Ups',W/2,H*0.18,16,t.text,'center');
+  items.forEach((item,i) => {
+    const ix = psx+i*(pw+10);
+    const iy = H*0.24;
+    const hover = isInRect(input.mouseX,input.mouseY,ix,iy,pw,ph);
+    drawPanel(ix,iy,pw,ph,hover?t.accent:t.panelBorder);
+    drawText(item.icon,ix+pw/2,iy+10,24,t.text,'center');
+    drawText(item.name,ix+pw/2,iy+45,11,t.text,'center');
+    drawText(item.desc,ix+pw/2,iy+62,8,t.textDim,'center');
+    drawText(`🪙 ${item.cost}`,ix+pw/2,iy+85,12,'#ffcc00','center');
+    const owned = playerData.powerUps[item.field]||0;
+    drawText(`Owned: ${owned}`,ix+pw/2,iy+102,9,t.textDim,'center');
+    if(hover && input.consumeClick() && playerData.coins >= item.cost) {
+      playerData.coins -= item.cost;
+      if(item.field==='heal') { /* heal is used instantly in next battle */ playerData.powerUps.hint++; }
+      else playerData.powerUps[item.field] = (playerData.powerUps[item.field]||0) + 1;
+      audio.play('coin');savePlayerData();
+    }
+  });
+  
+  // Skins
+  drawText('Hero Skins',W/2,H*0.56,16,t.text,'center');
+  const skinW = Math.min(120,W*0.15);
+  const skinH = 130;
+  const stw = HEROES.length*skinW + (HEROES.length-1)*8;
+  const ssx = W/2-stw/2;
+  
+  HEROES.forEach((hero,i) => {
+    const sx = ssx+i*(skinW+8);
+    const sy = H*0.62;
+    const owned = playerData.unlockedSkins.includes(i);
+    const hover = isInRect(input.mouseX,input.mouseY,sx,sy,skinW,skinH);
+    const cost = (i+1)*100;
+    
+    drawPanel(sx,sy,skinW,skinH,owned?t.success: hover?t.accent:t.panelBorder);
+    drawPixelChar(sx+skinW/2-18,sy+8,2.5,hero.colors,false,frameCount*0.04);
+    drawText(hero.name,sx+skinW/2,sy+75,11,t.text,'center');
+    
+    if(owned) {
+      drawText('✓ Owned',sx+skinW/2,sy+95,10,t.success,'center');
+    } else {
+      drawText(`🪙 ${cost}`,sx+skinW/2,sy+95,10,'#ffcc00','center');
+      if(hover && input.consumeClick() && playerData.coins >= cost) {
+        playerData.coins -= cost;
+        playerData.unlockedSkins.push(i);
+        audio.play('coin');savePlayerData();
+      }
+    }
+  });
+  
+  if(drawButton(W/2-60,H*0.92,120,35,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.92,120,35),false)) {
+    audio.play('select');startTransition(STATE.MENU);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MENU);}
+}
+
+function drawLeaderboard() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('🏆 LEADERBOARD',W/2,H*0.06,28,t.accent,'center');
+  
+  const scores = saveSys.getHighScores();
+  const tabs = ['adventure','timeAttack','endless'];
+  const tabNames = ['Adventure','Time Attack','Endless'];
+  let activeTab = lbTab || 0;
+  
+  const tabW = 120;const tabH = 30;
+  const tabStartX = W/2 - (tabs.length*tabW + (tabs.length-1)*5)/2;
+  tabs.forEach((tab,i) => {
+    const tx = tabStartX+i*(tabW+5);
+    const ty = H*0.13;
+    if(drawButton(tx,ty,tabW,tabH,tabNames[i],isInRect(input.mouseX,input.mouseY,tx,ty,tabW,tabH),activeTab===i)) {
+      lbTab = i;audio.play('select');
+    }
+  });
+  
+  const diffTabs = ['Easy', 'Medium', 'Hard'];
+  let activeDiffTab = lbDiffTab || 0;
+  
+  const diffTabW = 80; const diffTabH = 25;
+  const diffTabStartX = W/2 - (diffTabs.length*diffTabW + (diffTabs.length-1)*5)/2;
+  diffTabs.forEach((dTab, i) => {
+    const tx = diffTabStartX+i*(diffTabW+5);
+    const ty = H*0.19;
+    if(drawButton(tx,ty,diffTabW,diffTabH,dTab,isInRect(input.mouseX,input.mouseY,tx,ty,diffTabW,diffTabH),activeDiffTab===i)) {
+      lbDiffTab = i;audio.play('select');
+    }
+  });
+
+  const mode = tabs[activeTab];
+  const allModeScores = scores[mode] || [];
+  const modeScores = allModeScores.filter(s => (s.difficulty === undefined ? 0 : s.difficulty) === activeDiffTab);
+  
+  const listY = H*0.25;
+  const rowH = 35;
+  
+  drawPanel(W*0.1,listY,W*0.8,Math.min(modeScores.length+1,10)*rowH+20);
+  
+  // Header
+  drawText('#',W*0.08,listY+8,12,t.accent);
+  drawText('Name',W*0.16,listY+8,12,t.accent);
+  const scoreLabel = mode === 'adventure' ? 'Points' : mode === 'timeAttack' ? 'Correct' : 'Kills';
+  drawText(scoreLabel,W*0.45,listY+8,12,t.accent);
+  drawText(mode === 'endless' ? 'Wave' : mode === 'timeAttack' ? '-' : 'Level',W*0.65,listY+8,12,t.accent);
+  drawText('Time',W*0.82,listY+8,12,t.accent);
+  
+  if(modeScores.length === 0) {
+    drawText('No scores yet!',W/2,listY+60,16,t.textDim,'center');
+  }
+  
+  modeScores.slice(0,9).forEach((s,i) => {
+    const ry = listY + 28 + i*rowH;
+    const medal = i===0?'🥇':i===1?'🥈':i===2?'🥉':`${i+1}.`;
+    drawText(medal,W*0.08,ry,14,i<3?t.warning:t.text);
+    drawText(s.name||'???',W*0.16,ry,14,t.text);
+    drawText(String(s.score),W*0.45,ry,14,'#ffcc00');
+    drawText(mode === 'timeAttack' ? '-' : String(s.level||'-'),W*0.65,ry,14,t.textDim);
+    let timeStr = '-';
+    if(s.time !== undefined) {
+      const m = Math.floor(s.time / 60);
+      const sec = s.time % 60;
+      timeStr = `${m}:${sec.toString().padStart(2,'0')}`;
+    }
+    drawText(timeStr, W*0.82, ry, 14, t.textDim);
+  });
+  
+  if(drawButton(W/2-60,H*0.92,120,35,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.92,120,35),false)) {
+    audio.play('select');startTransition(STATE.MENU);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MENU);}
+}
+let lbTab = 0;
+let lbDiffTab = 0;
+
+function drawSettings() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('⚙️ SETTINGS',W/2,H*0.08,28,t.accent,'center');
+  
+  drawPanel(W*0.1,H*0.18,W*0.8,H*0.65);
+  
+  // Theme
+  drawText('Theme:',W*0.18,H*0.25,16,t.text);
+  const themeNames = Object.keys(THEMES);
+  themeNames.forEach((name,i) => {
+    const active = currentTheme === name;
+    const btnW = 100, btnX = W*0.35 + i*(btnW+10);
+    const hover = isInRect(input.mouseX,input.mouseY,btnX,H*0.24,btnW,35);
+    if(drawButton(btnX,H*0.24,btnW,35,THEMES[name].name,hover,active)) {
+      currentTheme = name;playerData.theme = name;audio.play('select');savePlayerData();
+    }
+  });
+  
+  // Sound
+  drawText('Sound:',W*0.18,H*0.38,16,t.text);
+  const sndOn = playerData.soundEnabled;
+  const sBtnX = W*0.35, sBtnY = H*0.37;
+  const hoverSnd = isInRect(input.mouseX,input.mouseY,sBtnX,sBtnY,80,35);
+  if(drawButton(sBtnX,sBtnY,80,35,sndOn?'ON':'OFF',hoverSnd,sndOn)) {
+    playerData.soundEnabled = !playerData.soundEnabled;audio.enabled = playerData.soundEnabled;
+    audio.play('select');savePlayerData();
+  }
+  
+  // Reset
+  const rX = W*0.35, rY = H*0.52;
+  if(drawButton(rX,rY,200,40,'🗑️ Reset Progress',isInRect(input.mouseX,input.mouseY,rX,rY,200,40),false)) {
+    if(confirm("Wipe all data? This cannot be undone.")) {
+      localStorage.clear();location.reload();
+    }
+  }
+  
+  if(drawButton(W/2-60,H*0.88,120,40,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.88,120,40),false)) {
+    audio.play('select');startTransition(STATE.MENU);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MENU);}
+}
+
+function drawTeacherMode() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('📊 TEACHER MODE',W/2,H*0.06,24,t.accent,'center');
+  drawText('Student Progress Report',W/2,H*0.12,14,t.textDim,'center');
+  
+  const stats = playerData.stats;
+  const total = stats.totalCorrect + stats.totalWrong;
+  const pct = total > 0 ? Math.round(stats.totalCorrect/total*100) : 0;
+  
+  const panelY = H*0.18;
+  drawPanel(W*0.08,panelY,W*0.84,H*0.55);
+  
+  // Overall stats
+  drawText(`Total Problems: ${total}`,W*0.14,panelY+15,14,t.text);
+  drawText(`Correct: ${stats.totalCorrect} (${pct}%)`,W*0.14,panelY+40,14,t.success);
+  drawText(`Wrong: ${stats.totalWrong}`,W*0.14,panelY+60,14,t.error);
+  
+  // Per-topic breakdown
+  const topics = [
+    {key:'add',name:'Addition',icon:'+'},
+    {key:'sub',name:'Subtraction',icon:'−'},
+    {key:'mul',name:'Multiplication',icon:'×'},
+    {key:'div',name:'Division',icon:'÷'},
+    {key:'frac',name:'Fractions',icon:'½'},
+    {key:'dec',name:'Decimals',icon:'⋅'},
+    {key:'alg',name:'Algebra',icon:'x'},
+  ];
+  
+  const topicStartY = panelY + 95;
+  drawText('Topic Breakdown:',W*0.14,topicStartY,14,t.accent);
+  
+  topics.forEach((topic,i) => {
+    const ts = stats.topics[topic.key] || {c:0,w:0};
+    const tTotal = ts.c + ts.w;
+    const tPct = tTotal > 0 ? Math.round(ts.c/tTotal*100) : 0;
+    const ty = topicStartY + 25 + i*32;
+    
+    drawText(`${topic.icon} ${topic.name}`,W*0.14,ty,12,t.text);
+    drawText(`${ts.c}/${tTotal}`,W*0.5,ty,12,t.textDim);
+    
+    // Mini bar
+    const barX = W*0.6;const barW = W*0.22;const barH = 14;
+    ctx.fillStyle=t.hpBarBg;ctx.fillRect(barX,ty+2,barW,barH);
+    ctx.fillStyle=tPct>=70?t.success:tPct>=40?t.warning:t.error;
+    ctx.fillRect(barX,ty+2,barW*(tPct/100),barH);
+    drawText(`${tPct}%`,barX+barW+8,ty,12,t.text);
+  });
+  
+  // Export button
+  if(drawButton(W/2-80,H*0.78,160,40,'📥 Export JSON',isInRect(input.mouseX,input.mouseY,W/2-80,H*0.78,160,40),false)) {
+    saveSys.exportStats();audio.play('coin');
+  }
+  
+  if(drawButton(W/2-60,H*0.92,120,35,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.92,120,35),false)) {
+    audio.play('select');startTransition(STATE.MENU);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MENU);}
+}
+
+function drawAdventureMap() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawText('🗺️ ADVENTURE MAP',W/2,H*0.06,24,t.accent,'center');
+  
+  const area = AREAS[playerData.currentArea];
+  if(!area) { startTransition(STATE.MENU); return; }
+  
+  // Stage name and level indicator
+  drawText(area.name, W/2, H*0.12, 20, t.text, 'center');
+  drawText(`Level ${playerData.adventureLevel} of 20`, W/2, H*0.15, 14, t.accent, 'center');
+  drawText(`⭐ ${playerData.adventurePoints} points`, W/2, H*0.18, 12, '#ffaa00', 'center');
+  
+  // Draw area background
+  const bgY = H*0.2;const bgH = H*0.5;
+  ctx.fillStyle = area.bg.sky;ctx.fillRect(0,bgY,W,bgH*0.4);
+  ctx.fillStyle = area.bg.mountains;
+  ctx.beginPath();ctx.moveTo(0,bgY+bgH*0.3);
+  for(let i=0;i<=W;i+=40) ctx.lineTo(i,bgY+bgH*0.25+Math.sin(i*0.02)*20);
+  ctx.lineTo(W,bgY+bgH*0.4);ctx.lineTo(0,bgY+bgH*0.4);ctx.closePath();ctx.fill();
+  ctx.fillStyle = area.bg.ground;ctx.fillRect(0,bgY+bgH*0.4,W,bgH*0.6);
+  
+  // Level nodes
+  const nodeW = 70;const nodeH = 50;
+  const levelsPerArea = 5;
+  const totalNodeW = levelsPerArea*(nodeW+20);
+  const nsx = W/2 - totalNodeW/2;
+  const nodeY = bgY + bgH*0.5;
+  
+  for(let i=0;i<levelsPerArea;i++) {
+    const nx = nsx + i*(nodeW+20) + nodeW/2;
+    const ny = nodeY + Math.sin(i*0.8)*20;
+    const globalLvl = playerData.adventureLevel;
+    const areaStartLvl = playerData.currentArea * levelsPerArea + 1;
+    const areaEndLvl = areaStartLvl + levelsPerArea - 1;
+    const localLvl = i + 1;
+    const globalLvlForLocal = areaStartLvl + i;
+    
+    // A level is completed if its global level is less than current global level
+    const isCompleted = globalLvlForLocal < globalLvl;
+    // A level is current if it's the next level to play
+    const isCurrent = globalLvlForLocal === globalLvl;
+    const isBoss = i === levelsPerArea-1;
+    
+    // Node
+    ctx.fillStyle = isCompleted?t.success:isCurrent?t.accent:'#444';
+    ctx.beginPath();ctx.arc(nx,ny,22,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle = isCurrent?'#fff':t.panelBorder;ctx.lineWidth=isCurrent?3:1;ctx.stroke();
+    
+    if(isBoss) drawText('👑',nx,ny-8,18,t.text,'center','middle');
+    else drawText(String(localLvl),nx,ny-2,14,isCompleted?'#fff':t.text,'center','middle');
+    
+    // Connection lines
+    if(i < levelsPerArea-1) {
+      const nnx = nsx + (i+1)*(nodeW+20) + nodeW/2;
+      const nny = nodeY + Math.sin((i+1)*0.8)*20;
+      ctx.strokeStyle = isCompleted?t.success:'#444';ctx.lineWidth=2;
+      ctx.beginPath();ctx.moveTo(nx+22,ny);ctx.lineTo(nnx-22,nny);ctx.stroke();
+    }
+  }
+  
+  // Area info
+  drawText(`📍 ${area.name}`,W/2,bgY+bgH+20,18,t.text,'center');
+  
+  // Area navigation
+  if(playerData.currentArea > 0) {
+    if(drawButton(W*0.1,bgY+bgH+40,100,35,'← Prev',isInRect(input.mouseX,input.mouseY,W*0.1,bgY+bgH+40,100,35),false)){
+      playerData.currentArea--;audio.play('select');
+    }
+  }
+  if(playerData.currentArea < Math.min(AREAS.length-1, playerData.maxAreaReached+1)) {
+    if(drawButton(W*0.9-100,bgY+bgH+40,100,35,'Next Stage',isInRect(input.mouseX,input.mouseY,W*0.9-100,bgY+bgH+40,100,35),false)){
+      playerData.currentArea++;audio.play('select');
+    }
+  }
+  
+  // Play button
+  const hasCurrentLevel = playerData.adventureLevel <= 20;
+  if(hasCurrentLevel) {
+    const playBtnX = W/2 - 60;
+    const playBtnY = bgY + bgH + 40;
+    const isBossLevel = (playerData.adventureLevel % 5 === 0);
+    const playBtnText = isBossLevel ? '⚔️ Fight Boss' : '▶️ Play';
+    
+    if(drawButton(playBtnX, playBtnY, 120, 35, playBtnText, isInRect(input.mouseX, input.mouseY, playBtnX, playBtnY, 120, 35), false)) {
+      audio.play('select');
+      startBattle('adventure', isBossLevel);
+    }
+  }
+  
+  if(drawButton(W/2-60,H*0.92,120,35,'← Back',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.92,120,35),false)) {
+    audio.play('select');startTransition(STATE.MODE_SELECT);
+  }
+  if(input.isJustPressed('Escape')){audio.play('select');startTransition(STATE.MODE_SELECT);}
+}
+
+function drawBattle() {
+  if(!battle) return;
+  const t = T();
+  const b = battle;
+  
+  // Background
+  const area = AREAS[b.areaIdx] || AREAS[0];
+  ctx.fillStyle = area.bg.sky;ctx.fillRect(0,0,W,H*0.4);
+  ctx.fillStyle = area.bg.ground;ctx.fillRect(0,H*0.4,W,H*0.6);
+  
+  // Shake effect
+  ctx.save();
+  if(b.shakeTimer > 0) {
+    ctx.translate(Math.random()*8-4, Math.random()*8-4);
+  }
+  
+  // Ground line
+  ctx.fillStyle = shadeColor(area.bg.ground, -20);
+  ctx.fillRect(0, H*0.55, W, 3);
+  
+  // Draw hero
+  const heroX = W*0.2;
+  const heroY = H*0.38;
+  const heroOffset = b.playerAttackAnim > 0 ? 15 : (b.enemyAttackAnim > 0 ? -8 : 0);
+  drawPixelChar(heroX+heroOffset, heroY, 4, HEROES[playerData.heroIndex].colors, false, b.playerAttackAnim*0.3);
+  
+  // Draw enemy
+  const enemyX = W*0.7;
+  const enemyY = H*0.42;
+  const enemyOffset = b.enemyAttackAnim > 0 ? -15 : (b.playerAttackAnim > 0 ? 8 : 0);
+  const enemySize = b.isBoss ? 22 : 16;
+  b.enemyDraw(enemyX+enemyOffset, enemyY, enemySize, b.enemyColor, frameCount);
+  
+  // Player HP bar
+  drawHPBar(W*0.05, H*0.05, W*0.35, 20, b.playerHp, b.playerMaxHp, t.hpBar, t.hpBarBg);
+  drawText(`${Math.ceil(b.playerHp)}/${b.playerMaxHp}`, W*0.05+W*0.175, H*0.05+2, 12, '#fff', 'center');
+  drawText(HEROES[playerData.heroIndex].name, W*0.05, H*0.05+24, 11, t.text);
+  drawText(`Lv.${playerData.level}`, W*0.05+80, H*0.05+24, 11, t.accent);
+  
+  // Enemy HP bar
+  drawHPBar(W*0.6, H*0.05, W*0.35, 20, b.enemyHp, b.enemyMaxHp, '#cc4444', t.hpBarBg);
+  drawText(`${Math.ceil(b.enemyHp)}/${b.enemyMaxHp}`, W*0.6+W*0.175, H*0.05+2, 12, '#fff', 'center');
+  drawText(b.enemyName + (b.isBoss?' 👑':''), W*0.6, H*0.05+24, 11, t.text);
+  
+  // Flash overlay
+  if(b.flashTimer > 0) {
+    ctx.fillStyle = b.flashColor;
+    ctx.globalAlpha = b.flashTimer / 10;
+    ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha = 1;
+  }
+  
+  ctx.restore();
+  
+  // Bottom panel
+  const panelY = H*0.58;
+  drawPanel(0, panelY, W, H-panelY, t.panelBorder);
+  
+  // Problem
+  const problemY = panelY + 10;
+  if(b.problem) {
+    // Question type indicator label
+    let typeLabel = '';
+    if(b.problem.type === 'multipleChoice') typeLabel = '[Multiple Choice]';
+    else if(b.problem.type === 'identification') typeLabel = '[Type Your Answer]';
+    else if(b.problem.type === 'trueFalse') typeLabel = '[True or False]';
+    
+    drawPanel(W*0.05, problemY, W*0.9, 45, t.accentDark);
+    drawText(`${typeLabel} ${b.problem.question}`, W/2, problemY+8, Math.min(18, W*0.025), t.text, 'center');
+    
+    // Timer bar
+    if(!b.answered) {
+      const timerPct = b.timerLeft / b.timerMax;
+      const timerColor = timerPct > 0.3 ? t.timerBar : t.timerBarLow;
+      drawHPBar(W*0.05, problemY+38, W*0.9, 6, b.timerLeft, b.timerMax, timerColor, t.hpBarBg);
+      if(timerPct < 0.2 && Math.floor(frameCount/10)%2===0) {
+        drawText('HURRY!', W/2, problemY+48, 12, t.error, 'center');
+      }
+    }
+    
+    // Options section
+    const optY = problemY + 55;
+    
+    if(b.problem.type === 'identification') {
+      // --- Text input for identification questions ---
+      const inputW = Math.min(300, W * 0.6);
+      const inputH = 42;
+      const inputX = W/2 - inputW/2;
+      const inputY = optY + 5;
+      
+      // Input field background (themed)
+      ctx.fillStyle = T().inputBg;
+      ctx.strokeStyle = b.answered ? (b.answerCorrect ? T().success : T().error) : T().accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const r = 8;
+      ctx.moveTo(inputX+r,inputY);ctx.lineTo(inputX+inputW-r,inputY);
+      ctx.quadraticCurveTo(inputX+inputW,inputY,inputX+inputW,inputY+r);
+      ctx.lineTo(inputX+inputW,inputY+inputH-r);
+      ctx.quadraticCurveTo(inputX+inputW,inputY+inputH,inputX+inputW-r,inputY+inputH);
+      ctx.lineTo(inputX+r,inputY+inputH);
+      ctx.quadraticCurveTo(inputX,inputY+inputH,inputX,inputY+inputH-r);
+      ctx.lineTo(inputX,inputY+r);
+      ctx.quadraticCurveTo(inputX,inputY,inputX+r,inputY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      
+      // Display user input or placeholder text
+      const displayText = b.userInput || 'Click here and type...';
+      const textColor = b.userInput ? t.text : t.textDim;
+      const cursor = b.inputFocused && !b.answered && Math.floor(frameCount/30)%2===0 ? '|' : '';
+      drawText(displayText + cursor, inputX + 12, inputY + 12, 16, textColor);
+      
+      // Click to focus input
+      if(isInRect(input.mouseX, input.mouseY, inputX, inputY, inputW, inputH) && input.consumeClick()) {
+        b.inputFocused = true;
+        hiddenInput.focus();
+      }
+      
+      // Submit button (appears when user has typed something)
+      const submitW = 100;
+      const submitH = 38;
+      const submitX = W/2 - submitW/2;
+      const submitY = inputY + inputH + 12;
+      
+      if(!b.answered && b.userInput.trim()) {
+        if(drawButton(submitX, submitY, submitW, submitH, '✅ Submit', 
+                      isInRect(input.mouseX, input.mouseY, submitX, submitY, submitW, submitH), false)) {
+          b.submitIdentificationAnswer();
+          hiddenInput.value = '';
+          hiddenInput.blur();
+        }
+      }
+      
+      // Keyboard hint
+      if(!b.answered) {
+        drawText('Press Enter to submit', W/2, submitY + submitH + 5, 10, t.textDim, 'center');
+      }
+    } else {
+      // --- Multiple choice / True-False buttons ---
+      const optW = Math.min(180, (W*0.85)/2 - 10);
+      const optH = 42;
+      const optGap = 10;
+      const optStartX = W/2 - (optW*2 + optGap)/2;
+      
+      if(b.problem.options) {
+        b.problem.options.forEach((opt, i) => {
+          const col = i % 2;
+          const row = Math.floor(i / 2);
+          const ox = optStartX + col*(optW+optGap);
+          const oy = optY + row*(optH+8);
+          const isRemoved = b.hintRemoved.includes(i);
+          const isCorrect = i === b.problem.correctIndex;
+          const isSelected = i === b.selectedOption;
+          
+          if(isRemoved) {
+            ctx.fillStyle = '#222';ctx.fillRect(ox,oy,optW,optH);
+            return;
+          }
+          
+          let bgColor = t.button;
+          let textColor = t.buttonText;
+          if(b.answered) {
+            if(isCorrect) { bgColor = t.success; textColor = '#fff'; }
+            else if(isSelected && !b.answerCorrect) { bgColor = t.error; textColor = '#fff'; }
+          } else {
+            const hover = isInRect(input.mouseX,input.mouseY,ox,oy,optW,optH);
+            if(hover) { bgColor = t.buttonHover; }
+          }
+          
+          ctx.fillStyle = bgColor;
+          ctx.strokeStyle = isSelected ? '#fff' : t.panelBorder;
+          ctx.lineWidth = isSelected ? 3 : 1;
+          ctx.beginPath();
+          const r = 6;
+          ctx.moveTo(ox+r,oy);ctx.lineTo(ox+optW-r,oy);ctx.quadraticCurveTo(ox+optW,oy,ox+optW,oy+r);
+          ctx.lineTo(ox+optW,oy+optH-r);ctx.quadraticCurveTo(ox+optW,oy+optH,ox+optW-r,oy+optH);
+          ctx.lineTo(ox+r,oy+optH);ctx.quadraticCurveTo(ox,oy+optH,ox,oy+optH-r);
+          ctx.lineTo(ox,oy+r);ctx.quadraticCurveTo(ox,oy,ox+r,oy);
+          ctx.closePath();ctx.fill();ctx.stroke();
+          
+          const optionText = b.problem.type === 'trueFalse' ? opt : `${i+1}. ${opt}`;
+          drawText(optionText, ox+optW/2, oy+optH/2-6, Math.min(16,optW*0.09), textColor, 'center', 'middle');
+          
+          if(!b.answered && isInRect(input.mouseX,input.mouseY,ox,oy,optW,optH) && input.consumeClick()) {
+            b.selectAnswer(i);
+            if(b.problem.type === 'identification') {
+              hiddenInput.value = '';
+              hiddenInput.blur();
+            }
+          }
+        });
+      }
+      
+      // Keyboard shortcuts (1-4)
+      if(!b.answered) {
+        for(let i=1;i<=4;i++) {
+          if(input.isJustPressed(String(i))) { 
+            b.selectAnswer(i-1); 
+            break; 
+          }
+        }
+      }
+    }
+  }
+  
+  // Combo display
+  if(b.combo >= 3) {
+    const comboScale = 1 + Math.sin(frameCount*0.1)*0.05;
+    ctx.save();ctx.translate(W*0.5,panelY+5);ctx.scale(comboScale,comboScale);ctx.translate(-W*0.5,-(panelY+5));
+    drawText(`🔥 COMBO x${b.combo} (${b.comboMultiplier}x)`, W/2, panelY+2, 14, '#ffaa00', 'center');
+    ctx.restore();
+  }
+  
+  // Power-up buttons
+  const puY = H - 40;
+  const puSize = 32;
+  const puGap = 8;
+  const powerUps = [
+    {key:'hint',icon:'💡',label:'Hint',count:b.hintUsed?0:playerData.powerUps.hint},
+    {key:'freeze',icon:'❄️',label:'Freeze',count:b.timerFrozen?0:playerData.powerUps.freeze},
+    {key:'double',icon:'⚡',label:'2xDmg',count:b.doubleDamage?0:playerData.powerUps.double},
+  ];
+  const puTotalW = powerUps.length*(puSize+puGap);
+  const puStartX = W - puTotalW - 10;
+  
+  powerUps.forEach((pu,i) => {
+    const px = puStartX + i*(puSize+puGap);
+    const hover = isInRect(input.mouseX,input.mouseY,px,puY,puSize,puSize);
+    ctx.fillStyle = hover&&pu.count>0 ? t.buttonHover : t.button;
+    ctx.strokeStyle = pu.count>0?t.accent:t.panelBorder;
+    ctx.lineWidth=1;
+    ctx.fillRect(px,puY,puSize,puSize);ctx.strokeRect(px,puY,puSize,puSize);
+    drawText(pu.icon,px+puSize/2,puY+2,14,t.text,'center');
+    drawText(String(pu.count),px+puSize/2,puY+18,9,pu.count>0?t.success:t.textDim,'center');
+    
+    if(hover && input.consumeClick() && pu.count > 0 && !b.answered) {
+      if(pu.key==='hint' && b.problem.type !== 'identification') b.useHint(); // Hint disabled for ID questions
+      else if(pu.key==='freeze') b.useFreeze();
+      else if(pu.key==='double') b.useDouble();
+    }
+  });
+  
+  // Explanation (shows correct answer after wrong)
+  if(b.showExplanation) {
+    const expY = H - 80;
+    drawPanel(W*0.05, expY, W*0.65, 35, b.answerCorrect?t.success:t.error);
+    drawText(b.answerCorrect ? '✓ Correct!' : `✗ Answer: ${b.correctAnswer}`, W*0.08, expY+4, 12, '#fff');
+    if(!b.answerCorrect && b.explanationText) {
+      drawText(b.explanationText, W*0.08, expY+18, 9, '#ddd');
+    }
+  }
+  
+  // Mode-specific UI (top right)
+  if(b.mode === 'timeAttack') {
+    drawText(`⏱ ${(b.timeAttackTimer/1000).toFixed(1)}s`, W-120, H*0.08, 16, t.warning);
+    drawText(`Score: ${b.timeAttackScore}`, W-120, H*0.12, 12, t.text);
+  }
+  if(b.mode === 'endless') {
+    drawText(`Wave: ${b.endlessWave}`, W-120, H*0.08, 14, t.accent);
+    drawText(`Kills: ${b.endlessKills}`, W-120, H*0.12, 12, t.text);
+  }
+  
+  // Coins and Points (centered at bottom)
+  const bottomY = H - 35;
+  drawText(`🪙 ${playerData.coins}`, W/2, bottomY, 12, '#ffcc00', 'center');
+  if(b.mode === 'adventure') {
+    drawText(`⭐ ${playerData.adventurePoints}`, W/2, bottomY + 15, 10, '#ffaa00', 'center');
+  }
+  
+  // Victory overlay
+  if(b.victory) {
+    // In adventure mode, only show victory screen for the final boss (level 20)
+    const showVictoryScreen = !(b.mode === 'adventure' && playerData.adventureLevel < 20);
+    
+    if(showVictoryScreen) {
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';ctx.fillRect(0,0,W,H);
+      drawPanel(W*0.15,H*0.2,W*0.7,H*0.6,t.success);
+      drawText('🎉 VICTORY! 🎉',W/2,H*0.28,28,t.success,'center');
+      drawText(`${b.enemyName} defeated!`,W/2,H*0.38,16,t.text,'center');
+      drawText(`Coins earned: ${b.coinsEarned}`,W/2,H*0.46,14,'#ffcc00','center');
+      drawText(`XP earned: ${b.xpEarned}`,W/2,H*0.52,14,t.accent,'center');
+      drawText(`Max Combo: ${b.maxCombo}`,W/2,H*0.58,14,t.warning,'center');
+      
+      if(b.mode === 'adventure' && !b.victoryRewardsClaimed) {
+        b.victoryRewardsClaimed = true;
+        playerData.maxAreaReached = Math.max(playerData.maxAreaReached, Math.floor((playerData.adventureLevel-1)/5));
+        
+        // Auto-advance to next area after boss battles (every 5 levels)
+        if(b.isBoss && playerData.adventureLevel < 20) {
+          playerData.currentArea = Math.min(AREAS.length - 1, Math.floor(playerData.adventureLevel / 5));
+        }
+        
+        savePlayerData();
+        
+        if(playerData.adventureLevel >= 20) {
+          drawText('🏆 YOU DEFEATED THE MATH KING! 🏆',W/2,H*0.65,16,'#ffcc00','center');
+          if(drawButton(W/2-60,H*0.74,120,35,'Continue',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.74,120,35),false)){
+            const timePlayed = Math.floor((Date.now() - (playerData.adventureStartTime || Date.now())) / 1000);
+            gameState = STATE.NAME_INPUT;pendingScore = {mode:'adventure',score:playerData.adventurePoints,level:playerData.adventureLevel,time:timePlayed,difficulty:playerData.difficulty};audio.play('select');
+          }
+        } else {
+          if(drawButton(W/2-60,H*0.72,120,35,'Continue',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.72,120,35),false)){
+            audio.play('select');battle=null;gameState=STATE.ADVENTURE_MAP;
+          }
+        }
+      } else {
+        if(drawButton(W/2-60,H*0.72,120,35,'Finish',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.72,120,35),false)){
+          audio.play('select');
+          const score = b.mode==='timeAttack'?b.timeAttackScore:b.endlessKills;
+          let timePlayed = 0;
+          if(b.mode === 'timeAttack') timePlayed = Math.floor((Date.now() - (playerData.timeAttackStartTime || Date.now())) / 1000);
+          else if(b.mode === 'endless') timePlayed = Math.floor((Date.now() - (playerData.endlessStartTime || Date.now())) / 1000);
+          gameState=STATE.NAME_INPUT;pendingScore={mode:b.mode,score,level:b.mode==='endless'?b.endlessWave:0,time:timePlayed,difficulty:playerData.difficulty};
+        }
+      }
+    } else {
+      // Auto-progress in adventure mode
+      if(b.mode === 'adventure' && !b.victoryRewardsClaimed) {
+        b.victoryRewardsClaimed = true;
+        
+        // Increment adventure level when enemy is defeated
+        if(playerData.adventureLevel < 20) {
+          playerData.adventureLevel++;
+        }
+        
+        playerData.maxAreaReached = Math.max(playerData.maxAreaReached, Math.floor((playerData.adventureLevel-1)/5));
+        
+        // Auto-advance to next area after boss battles (every 5 levels)
+        if(b.isBoss && playerData.adventureLevel <= 20) {
+          playerData.currentArea = Math.min(AREAS.length - 1, Math.floor(playerData.adventureLevel / 5));
+        }
+        
+        savePlayerData();
+        
+        // Auto-progress to next level
+        if(playerData.adventureLevel <= 20) {
+          battle = null;
+          const nextIsBoss = (playerData.adventureLevel) % 5 === 0;
+          setTimeout(() => {
+            startBattle('adventure', nextIsBoss);
+          }, 500);
+          return;
+        }
+      }
+      
+      battle = null;
+      gameState = STATE.ADVENTURE_MAP;
+    }
+  }
+  
+  // Game Over overlay
+  if(b.playerDead && !b.victory) {
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';ctx.fillRect(0,0,W,H);
+    drawPanel(W*0.15,H*0.2,W*0.7,H*0.5,t.error);
+    drawText('💀 GAME OVER 💀',W/2,H*0.28,24,t.error,'center');
+    drawText(`Combo: ${b.maxCombo} | Coins: ${b.coinsEarned}`,W/2,H*0.35,14,t.text,'center');
+    
+    if(b.mode==='timeAttack') drawText(`Score: ${b.timeAttackScore}`,W/2,H*0.45,14,'#ffcc00','center');
+    if(b.mode==='endless') drawText(`Wave ${b.endlessWave} • ${b.endlessKills} kills`,W/2,H*0.45,14,'#ffcc00','center');
+    if(b.mode==='adventure') drawText(`Level: ${b.adventureLvl}`,W/2,H*0.45,14,'#ffcc00','center');
+    
+    const btnY = H*0.56;
+    if(drawButton(W/2-110,btnY,65,35,'Retry',isInRect(input.mouseX,input.mouseY,W/2-110,btnY,65,35),false)){
+      audio.play('select');startBattle(b.mode);
+    }
+    if(drawButton(W/2-35,btnY,70,35,'Save',isInRect(input.mouseX,input.mouseY,W/2-35,btnY,70,35),true)){
+        audio.play('select');
+        let timePlayed = 0;
+        if(b.mode === 'adventure') {
+            timePlayed = Math.floor((Date.now() - (playerData.adventureStartTime || Date.now())) / 1000);
+        } else if (b.mode === 'timeAttack') {
+            timePlayed = Math.floor((Date.now() - (playerData.timeAttackStartTime || Date.now())) / 1000);
+        } else if (b.mode === 'endless') {
+            timePlayed = Math.floor((Date.now() - (playerData.endlessStartTime || Date.now())) / 1000);
+        }
+        let score = b.mode==='timeAttack' ? b.timeAttackScore : (b.mode==='endless' ? b.endlessKills : playerData.adventurePoints);
+        let level = b.mode==='adventure' ? b.adventureLvl : (b.mode==='endless' ? b.endlessWave : 0);
+        pendingScore={mode:b.mode,score,level,time:timePlayed,difficulty:playerData.difficulty};
+        gameState=STATE.NAME_INPUT;
+    }
+    if(drawButton(W/2+45,btnY,65,35,'Menu',isInRect(input.mouseX,input.mouseY,W/2+45,btnY,65,35),false)){
+      audio.play('select');battle=null;startTransition(STATE.MENU);
+    }
+  }
+  
+  // Particles
+  particles.draw(ctx);
+  
+  // In-game control buttons
+  if(!b.victory && !b.playerDead) {
+    const btnSize = 40;
+    const btnGap = 10;
+    const totalWidth = btnSize * 2 + btnGap;
+    const startX = W/2 - totalWidth/2;
+    const btnY = 10;
+    
+    // Pause button
+    if(drawButton(startX, btnY, btnSize, btnSize, '⏸️', isInRect(input.mouseX, input.mouseY, startX, btnY, btnSize, btnSize), false)) {
+      audio.play('select');
+      startTransition(STATE.PAUSE);
+    }
+    
+    // Home button
+    if(drawButton(startX + btnSize + btnGap, btnY, btnSize, btnSize, '🏠', isInRect(input.mouseX, input.mouseY, startX + btnSize + btnGap, btnY, btnSize, btnSize), false)) {
+      audio.play('select');
+      if(confirm('Return to menu? Your progress will be lost.')) {
+        battle = null;
+        startTransition(STATE.MENU);
+      }
+    }
+  }
+}
+
+function drawPause() {
+  const t = T();
+  
+  // Semi-transparent overlay
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.fillRect(0, 0, W, H);
+  
+  // Pause menu panel
+  const panelW = Math.min(400, W * 0.8);
+  const panelH = 250;
+  const panelX = (W - panelW) / 2;
+  const panelY = (H - panelH) / 2;
+  
+  drawPanel(panelX, panelY, panelW, panelH, t.panelBorder);
+  
+  // Title
+  drawText('⏸️ PAUSED', W/2, panelY + 30, 24, t.accent, 'center');
+  
+  // Continue button
+  const btnY = panelY + 80;
+  const btnW = 140;
+  const btnH = 45;
+  const btnGap = 20;
+  
+  if(drawButton(W/2 - btnW - btnGap/2, btnY, btnW, btnH, '▶️ Continue', 
+                isInRect(input.mouseX, input.mouseY, W/2 - btnW - btnGap/2, btnY, btnW, btnH), false)) {
+    audio.play('select');
+    startTransition(STATE.BATTLE);
+  }
+  
+  // Leave button
+  if(drawButton(W/2 + btnGap/2, btnY, btnW, btnH, '🏠 Leave Game', 
+                isInRect(input.mouseX, input.mouseY, W/2 + btnGap/2, btnY, btnW, btnH), false)) {
+    audio.play('select');
+    if(confirm('Leave the current game? Your progress will be lost.')) {
+      battle = null;
+      startTransition(STATE.MENU);
+    }
+  }
+  
+  // Instructions
+  drawText('Press ESC to continue', W/2, panelY + panelH - 30, 12, t.textDim, 'center');
+  
+  // Handle ESC key
+  if(input.isJustPressed('Escape')) {
+    audio.play('select');
+    startTransition(STATE.BATTLE);
+  }
+}
+
+let pendingScore = null;
+let playerNameInput = '';
+
+function drawNameInput() {
+  const t = T();
+  ctx.fillStyle = t.bg;ctx.fillRect(0,0,W,H);
+  drawPanel(W*0.15,H*0.25,W*0.7,H*0.4,t.accent);
+  drawText('Enter Your Name',W/2,H*0.3,22,t.accent,'center');
+  drawText('For the Leaderboard:',W/2,H*0.36,14,t.textDim,'center');
+  
+  // Input box
+  const inputW = W*0.5;const inputH = 40;
+  const inputX = W/2-inputW/2;const inputY = H*0.42;
+  ctx.fillStyle = '#1a1a2a';ctx.strokeStyle = t.accent;ctx.lineWidth = 2;
+  ctx.fillRect(inputX,inputY,inputW,inputH);ctx.strokeRect(inputX,inputY,inputW,inputH);
+  drawText(playerNameInput + (Math.floor(frameCount/30)%2===0?'_':''), inputX+10, inputY+10, 18, t.text);
+  
+  // Submit
+  if(drawButton(W/2-60,H*0.56,120,40,'Submit',isInRect(input.mouseX,input.mouseY,W/2-60,H*0.56,120,40),false)){
+    if(playerNameInput.length>0 && pendingScore) {
+      saveSys.addHighScore(pendingScore.mode, playerNameInput, pendingScore.score, pendingScore.level, pendingScore.time, pendingScore.difficulty);
+      pendingScore=null;playerNameInput='';audio.play('levelup');startTransition(STATE.LEADERBOARD);
+    }
+  }
+  
+  // Keyboard input
+  document.onkeydown = (e) => {
+    if(gameState !== STATE.NAME_INPUT) return;
+    if(e.key === 'Backspace') { playerNameInput = playerNameInput.slice(0,-1); e.preventDefault(); }
+    else if(e.key === 'Enter') {
+      if(playerNameInput.length>0 && pendingScore) {
+        saveSys.addHighScore(pendingScore.mode, playerNameInput, pendingScore.score, pendingScore.level, pendingScore.time, pendingScore.difficulty);
+        pendingScore=null;playerNameInput='';audio.play('levelup');startTransition(STATE.LEADERBOARD);
+      }
+    }
+    else if(e.key.length === 1 && playerNameInput.length < 12) { playerNameInput += e.key; }
+  };
+}
+
+// ---- TRANSITION SYSTEM ----
+function startTransition(target, callback) {
+  transitioning = true;
+  transitionAlpha = 0;
+  transitionTarget = target;
+  transitionCallback = callback;
+}
+
+function updateTransition() {
+  if(!transitioning) return;
+  transitionAlpha += 0.05;
+  if(transitionAlpha >= 1) {
+    gameState = transitionTarget;
+    if(transitionCallback) transitionCallback();
+    transitionCallback = null;
+  }
+  if(transitionAlpha >= 2) {
+    transitioning = false;
+    transitionAlpha = 0;
+  }
+}
+
+function drawTransition() {
+  if(!transitioning) return;
+  const a = transitionAlpha > 1 ? 2 - transitionAlpha : transitionAlpha;
+  ctx.fillStyle = `rgba(0,0,0,${a})`;
+  ctx.fillRect(0,0,W,H);
+}
+
+// ---- BATTLE START ----
+function startBattle(mode, isBossOverride) {
+  let areaIdx = playerData.currentArea;
+  if(areaIdx >= AREAS.length) areaIdx = AREAS.length - 1;
+  const isBoss = isBossOverride !== undefined ? isBossOverride : (playerData.adventureLevel % 5 === 0);
+  
+  if(mode === 'adventure') {
+    // Only reset if starting new adventure (no isBossOverride parameter)
+    if(isBossOverride === undefined) {
+      playerData.adventureLevel = 1;
+      playerData.currentArea = 0;
+      playerData.adventurePoints = 0;
+      playerData.adventureStartTime = Date.now();
+      savePlayerData();
+      startTransition(STATE.ADVENTURE_MAP);
+      return;
+    }
+    // Otherwise, continue with current progress
+    battle = new BattleState('adventure', areaIdx, isBoss, playerData.adventureLevel);
+    if(isBoss) audio.play('boss');
+  } else if(mode === 'timeAttack') {
+    battle = new BattleState('timeAttack', Math.min(playerData.currentArea, AREAS.length-1), false, 1);
+    battle.timeAttackTimer = 60000;
+    playerData.timeAttackStartTime = Date.now();
+  } else if(mode === 'endless') {
+    battle = new BattleState('endless', Math.min(playerData.currentArea, AREAS.length-1), false, 1);
+    playerData.endlessStartTime = Date.now();
+  }
+  
+  startTransition(STATE.BATTLE);
+}
+
+// ---- RESIZE ----
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const ww = window.innerWidth;
+  const wh = window.innerHeight;
+  
+  // Target aspect ratio ~4:3
+  const targetW = 800;
+  const targetH = 600;
+  
+  const scaleW = ww / targetW;
+  const scaleH = wh / targetH;
+  scale = Math.min(scaleW, scaleH);
+  
+  canvas.width = Math.floor(ww * dpr);
+  canvas.height = Math.floor(wh * dpr);
+  canvas.style.width = ww + 'px';
+  canvas.style.height = wh + 'px';
+  
+  W = targetW;
+  H = targetH;
+  
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+}
+
+// ---- MAIN GAME LOOP ----
+let battle = null;
+
+function gameLoop(timestamp) {
+  if(!lastTime) lastTime = timestamp;
+  deltaTime = Math.min(timestamp - lastTime, 50);
+  lastTime = timestamp;
+  frameCount++;
+  
+  // Update
+  updateTransition();
+  
+  if(gameState === STATE.BATTLE && battle && gameState !== STATE.PAUSE) {
+    battle.update(deltaTime);
+  }
+  
+  particles.update();
+  
+  // Draw
+  ctx.clearRect(0, 0, W, H);
+  
+  switch(gameState) {
+    case STATE.MENU: drawMenu(); break;
+    case STATE.DIFFICULTY_SELECT: drawDifficultySelect(); break;
+    case STATE.MODE_SELECT: drawModeSelect(); break;
+    case STATE.HERO_SELECT: drawHeroSelect(); break;
+    case STATE.SHOP: drawShop(); break;
+    case STATE.LEADERBOARD: drawLeaderboard(); break;
+    case STATE.SETTINGS: drawSettings(); break;
+    case STATE.TEACHER: drawTeacherMode(); break;
+    case STATE.ADVENTURE_MAP: drawAdventureMap(); break;
+    case STATE.BATTLE: drawBattle(); break;
+    case STATE.PAUSE: drawBattle(); drawPause(); break;
+    case STATE.NAME_INPUT: drawNameInput(); break;
+  }
+  
+  drawTransition();
+  
+  input.endFrame();
+  requestAnimationFrame(gameLoop);
+}
+
+// ---- INIT ----
+function init() {
+  loadPlayerData();
+  audio.enabled = playerData.soundEnabled;
+  currentTheme = playerData.theme || 'dark';
+  
+  // Unlock all heroes by default for fun (or make them buyable)
+  if(playerData.unlockedSkins.length <= 1) {
+    playerData.unlockedSkins = [0];
+  }
+  
+  resize();
+  window.addEventListener('resize', resize);
+  input.init();
+  
+  // Handle clicks outside input to defocus identification input
+  canvas.addEventListener('click', () => {
+    if(gameState === STATE.BATTLE && battle && battle.problem && battle.problem.type === 'identification') {
+      const inputW = Math.min(300, W * 0.6);
+      const inputH = 42;
+      const inputX = W/2 - inputW/2;
+      const panelY = H*0.58;
+      const problemY = panelY + 10;
+      const optY = problemY + 55;
+      const inputY = optY + 5;
+      if(!isInRect(input.mouseX, input.mouseY, inputX, inputY, inputW, inputH)) {
+        battle.inputFocused = false;
+        hiddenInput.blur();
+      }
+    }
+  });
+  
+  requestAnimationFrame(gameLoop);
+}
+
+init();
+
+// ============================================================
+// DEBUG TIPS (as requested)
+// 1. If canvas is blank: Check browser console for errors. Ensure resize() is called and ctx.setTransform uses correct scale.
+// 2. If audio doesn't play: AudioContext requires user interaction first. Click anywhere to trigger audio.init().
+// 3. If touch input feels off: The coordinate transformation (e.clientX - rect.left) / scale must match your logical canvas size (W=800).
+// ============================================================
+</script>
+</body>
+</html>
